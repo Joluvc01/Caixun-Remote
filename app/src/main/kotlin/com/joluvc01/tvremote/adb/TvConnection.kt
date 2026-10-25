@@ -1,6 +1,7 @@
 package com.joluvc01.tvremote.adb
 
 import com.joluvc01.tvremote.SettingsStore
+import com.joluvc01.tvremote.util.ActivityQuery
 import com.joluvc01.tvremote.util.NetInfo
 import java.io.IOException
 import java.security.KeyPair
@@ -148,9 +149,7 @@ class TvConnection(
                     "cmd package query-activities -a android.intent.action.VIEW -t $mime",
                     12_000,
                 )
-                val re = Regex("""([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+""")
-                re.findAll(query).forEach { match ->
-                    val pkg = match.groupValues[1]
+                ActivityQuery.parsePackages(query).forEach { pkg ->
                     if (pkg in installed && pkg !in result) result[pkg] = TvPlayer(pkg, pkg)
                 }
             }

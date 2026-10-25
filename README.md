@@ -75,7 +75,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 26 tests JVM (protocolo ADB, Range, MAC, utilidades)
+./gradlew testDebugUnitTest      # 29 tests JVM (protocolo ADB, Range, MAC, utilidades)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -329,7 +329,7 @@ tv_remote_adb/
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 26 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 29 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
@@ -338,6 +338,8 @@ tv_remote_adb/
   desconocido.
 - `NetInfoTest`: parseo de la salida real de `ip link` / `ip -o -4 addr` de esta
   TV, elección de `wlan0` y descarte de MAC nulas o multicast.
+- `ActivityQueryTest`: parseo de `cmd package query-activities` en sus dos
+  formatos (`packageName=` y `paquete/actividad`).
 - `ProtocolUtilsTest`: magic packet, escapado de `input text`, comillas, MIME y
   tamaños.
 
