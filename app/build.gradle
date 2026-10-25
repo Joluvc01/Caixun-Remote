@@ -1,0 +1,32 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.joluvc01.tvremote'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.joluvc01.tvremote'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        release {
+            // Sideloaded by hand from the phone, never published: debug key is fine.
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// No dependencies at all: the ADB protocol is implemented from scratch in AdbClient.java
+dependencies {
+}
