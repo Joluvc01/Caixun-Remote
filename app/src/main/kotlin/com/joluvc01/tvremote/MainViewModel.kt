@@ -48,6 +48,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             runCatching {
                 container.connection.connect(s.host, s.port, 120_000)
                 detectPlayersQuietly()
+                learnMacQuietly()
             }
         }
     }
@@ -65,6 +66,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
                 container.settings.update { it.copy(host = targetHost, port = targetPort) }
             }
             detectPlayersQuietly()
+            learnMacQuietly()
             message("Conectado a $targetHost:$targetPort")
         }
     }
@@ -248,6 +250,16 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     private suspend fun detectPlayersQuietly() {
         if (_players.value.isNotEmpty() || !container.connection.isConnected()) return
         runCatching { _players.value = container.connection.detectPlayers() }
+    }
+
+    /**
+     * Si aún no hay MAC guardada, la lee al conectar. Así «Encender» puede usar
+     * Wake-on-LAN sin que el usuario tenga que pulsar el botón de Ajustes.
+     */
+    private suspend fun learnMacQuietly() {
+        if (settings.value.mac.isNotBlank() || !container.connection.isConnected()) return
+        val mac = runCatching { container.connection.readMac() }.getOrNull() ?: return
+        container.settings.update { it.copy(mac = mac) }
     }
 
     private fun launchBusy(block: suspend () -> Unit) {

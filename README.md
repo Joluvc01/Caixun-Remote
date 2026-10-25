@@ -15,6 +15,13 @@ implementado a mano en Kotlin.
 > Actualiza sobre la v1.0 sin desinstalar: se mantienen el mismo paquete y la
 > misma clave de firma.
 
+> **Probado en la TV real (24/10/2026):** handshake en 192–313 ms, `echo`, modelo
+> `Apollo Pro4K TV`, navegación, captura PNG y reproducción de un MP4 por HTTP
+> con `Range` (`bytes=48-` → `206`) usando el reproductor TCL integrado. La MAC
+> se lee con `ip link` porque `/sys/class/net` está bloqueado para el shell. La
+> TV informa `network_wol=1` y `network_wow=1`, así que el apagado/encendido
+> completo tiene buena pinta, pero queda por probar.
+
 ---
 
 ## 1. Requisitos
@@ -68,7 +75,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 18 tests JVM (protocolo ADB, Range, utilidades)
+./gradlew testDebugUnitTest      # 26 tests JVM (protocolo ADB, Range, MAC, utilidades)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -190,9 +197,13 @@ cmd package query-activities -a android.intent.action.VIEW -t video/mp4
 ```
 
 y combina una lista de reproductores conocidos (VLC, Just Player, MX Player,
-Kodi, Nova Video Player, Stremio, Google TV, navegador TCL) con lo que el
-sistema dice que puede abrir vídeo. El elegido se usa con `-p <paquete>`;
-«Automático» deja que la TV decida.
+Kodi, Nova Video Player, Stremio, Google TV, reproductor TCL) con lo que el
+sistema dice que puede abrir vídeo o audio. El elegido se usa con `-p
+<paquete>`; «Automático» deja que la TV decida.
+
+> En la TV probada no hay VLC: el reproductor web de TCL
+> (`com.tcl.browser`) es el que abre los MP4 por HTTP y usa `Range`. La app lo
+> muestra como **Reproductor TCL** y «Automático» también lo resuelve.
 
 > El móvil debe seguir encendido y en la misma Wi-Fi mientras se reproduce. No
 > se ocupa espacio en la TV y se puede adelantar desde el reproductor de la TV.
@@ -212,7 +223,8 @@ sistema dice que puede abrir vídeo. El elegido se usa con `-p <paquete>`;
   espera». Si no lo tiene, el botón **Encender** solo funcionará si adbd sigue
   vivo con la pantalla apagada.
 - La primera vez, conéctate y pulsa **Leer MAC de la TV** en **Ajustes**; la
-  app la lee de `/sys/class/net/*/address` y la guarda.
+  app la obtiene de `ip link` (en esta TV `/sys/class/net` está bloqueado para
+  el shell) y la guarda. También se lee sola al conectar si aún no hay MAC.
 - Para apagar hay dos modos en **Ajustes**:
   - **Suspender** (`KEYCODE_SLEEP`, por defecto): no alterna el estado.
   - **Power (alternar)** (`KEYCODE_POWER`): si tu TV no responde al primero.
@@ -304,7 +316,8 @@ tv_remote_adb/
 ### Piezas principales
 
 - **`AdbClient.kt`**: handshake con detección automática del desplazamiento de
-  `AUTH`, firma RSA en crudo, validación de CRC/magic, `exec` por `shell:`.
+  `AUTH`, firma RSA en crudo, validación de `magic` y de CRC cuando el emisor lo
+  informa (el adbd moderno manda CRC 0), `exec` por `shell:`.
 - **`TvConnection.kt`**: un mutex serializa todo; si un comando falla, cierra,
   reconecta y reintenta una vez. `fire()` no reconecta (repetición al mantener).
   Lee la MAC y detecta reproductores.
@@ -316,12 +329,15 @@ tv_remote_adb/
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 18 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 26 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
-  (esta TV) y estándar (AOSP), más rechazo de cabeceras con magic inválido.
+  (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
+  magic inválido.
 - `HttpRangeTest`: rangos cerrados, abiertos, sufijo, recorte, 416 y tamaño
   desconocido.
+- `NetInfoTest`: parseo de la salida real de `ip link` / `ip -o -4 addr` de esta
+  TV, elección de `wlan0` y descarte de MAC nulas o multicast.
 - `ProtocolUtilsTest`: magic packet, escapado de `input text`, comillas, MIME y
   tamaños.
 

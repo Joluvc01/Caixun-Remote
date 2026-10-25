@@ -35,8 +35,11 @@ Comandos usados:
 | `WRTE` | `0x45545257` | datos del stream |
 | `CLSE` | `0x45534c43` | cierre del stream |
 
-El cliente valida `magic` y el CRC de cada mensaje recibido, y limita
-`data_length` a 16 MiB para no reservar memoria con una cabecera corrupta.
+El cliente valida `magic` y limita `data_length` a 16 MiB para no reservar
+memoria con una cabecera corrupta. El CRC solo se comprueba si el emisor lo
+informa: el adbd moderno de AOSP pone `data_crc32 = 0` (campo obsoleto) y el
+`adb` oficial ya no lo verifica. Esta TV manda 0, así que exigirlo rompía el
+handshake.
 
 ---
 
@@ -217,7 +220,7 @@ de `shell:` no altera los bytes.
 | Lanzar app | `monkey -p <pkg> -c android.intent.category.LEANBACK_LAUNCHER 1` |
 | Texto | `input text <texto escapado>` |
 | Captura | `screencap -p` |
-| MAC de la TV | `cat /sys/class/net/*/address` |
+| MAC de la TV | `ip link` (respaldo: `cat /sys/class/net/…/address`) |
 | Paquetes instalados | `pm list packages` |
 | Reproductores de vídeo | `cmd package query-activities -a android.intent.action.VIEW -t video/mp4` |
 
@@ -227,7 +230,10 @@ Notas:
 - Caracteres especiales del shell se escapan con `\`.
 - `KEYCODE_TV_INPUT` abre el selector de entradas; el botón físico del mando
   usa `KEYCODE_TV` y abre Live TV, por eso el mando propio usa el primero.
-- La MAC se filtra para descartar `00:00:00:00:00:00` y direcciones multicast.
+- En esta TV `cat /sys/class/net/*/address` devuelve «Permission denied» al
+  usuario `shell`; `ip link` sí muestra `link/ether`. La app parsea esa salida,
+  elige la interfaz con IPv4 (`wlan0`) y descarta MAC nulas o multicast. En la
+  instalación probada: `wlan0` = `56:6a:30:d5:43:81`.
 - `KEYCODE_SLEEP` no alterna el estado (mejor para «apagar»); si la TV no
   responde, la app ofrece `KEYCODE_POWER` como opción.
 
@@ -329,6 +335,10 @@ Se soportan las tres formas:
   también el descriptor (evita dobles cierres de fd). Se salta al offset con
   `channel.position()` y, si falla, con `skip()`.
 
+> Verificado con la TV real: al abrir un MP4, el reproductor TCL integrado pidió
+> `Range: bytes=48-` y recibió `206 Partial Content`. También se probó el
+> lanzamiento con `-p com.tcl.browser`.
+
 ### 8.4 Servicio en primer plano
 
 `MediaStreamService` (`foregroundServiceType="dataSync"`) mantiene el proceso
@@ -355,6 +365,9 @@ Si la TV no responde a ADB, la app envía un **magic packet**:
 - La MAC se lee de `/sys/class/net/*/address` y se guarda en ajustes.
 - Requiere que la TV tenga activado WoL / «red en modo de espera»; si no, solo
   funciona el `KEYCODE_WAKEUP` cuando adbd sigue vivo.
+- En esta TV, `settings get global network_wol` = `1`, `network_wow` = `1` y
+  `wifi_sleep_policy` = `2` (no dormir la Wi-Fi): WoWLAN está habilitado a nivel
+  de sistema. El ciclo completo de apagado/encendido queda pendiente de probar.
 
 ---
 

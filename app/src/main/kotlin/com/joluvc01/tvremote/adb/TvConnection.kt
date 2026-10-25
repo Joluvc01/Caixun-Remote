@@ -1,6 +1,7 @@
 package com.joluvc01.tvremote.adb
 
 import com.joluvc01.tvremote.SettingsStore
+import com.joluvc01.tvremote.util.NetInfo
 import java.io.IOException
 import java.security.KeyPair
 import java.time.LocalTime
@@ -94,15 +95,23 @@ class TvConnection(
 
     /** MAC de la interfaz de red de la TV (wlan0/eth0), para Wake-on-LAN. */
     suspend fun readMac(): String? {
-        val out = executeText("cat /sys/class/net/*/address 2>/dev/null", 6_000)
-        val re = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
-        return out.lineSequence()
+        // En esta TV /sys/class/net/*/address está bloqueado para el shell,
+        // pero `ip link` sí muestra link/ether. Se prueba primero esa vía.
+        val links = runCatching { executeText("ip link 2>/dev/null", 6_000) }.getOrDefault("")
+        val addrs = runCatching { executeText("ip -o -4 addr 2>/dev/null", 6_000) }.getOrDefault("")
+        val fromIp = NetInfo.chooseMac(
+            NetInfo.parseIpLink(links),
+            NetInfo.parseIpv4Interfaces(addrs),
+        )
+        if (fromIp != null) return fromIp
+
+        // Respaldo para TVs donde el shell sí puede leer sysfs.
+        val sys = runCatching {
+            executeText("cat /sys/class/net/*/address 2>/dev/null", 6_000)
+        }.getOrDefault("")
+        return sys.lineSequence()
             .map { it.trim() }
-            .firstOrNull { mac ->
-                re.matches(mac) &&
-                    mac != "00:00:00:00:00:00" &&
-                    (mac.substring(0, 2).toInt(16) and 1) == 0
-            }
+            .firstOrNull(NetInfo::isUsableMac)
             ?.lowercase()
     }
 
@@ -122,7 +131,9 @@ class TvConnection(
             "org.codesector.novavideoplayer" to "Nova Video Player",
             "com.stremio.one" to "Stremio",
             "com.google.android.videos" to "Google TV",
-            "com.tcl.browser" to "Navegador TCL",
+            // El reproductor web integrado de TCL es el que reproduce HTTP en
+            // esta TV (verificado con vídeo MP4 y peticiones Range).
+            "com.tcl.browser" to "Reproductor TCL",
         )
 
         val result = linkedMapOf<String, TvPlayer>()
@@ -130,16 +141,18 @@ class TvConnection(
             if (pkg in installed) result[pkg] = TvPlayer(pkg, label)
         }
 
-        // Además, preguntar al sistema qué apps responden a VIEW de vídeo.
-        runCatching {
-            val query = executeText(
-                "cmd package query-activities -a android.intent.action.VIEW -t video/mp4",
-                12_000,
-            )
-            val re = Regex("""([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+""")
-            re.findAll(query).forEach { match ->
-                val pkg = match.groupValues[1]
-                if (pkg in installed && pkg !in result) result[pkg] = TvPlayer(pkg, pkg)
+        // Además, preguntar al sistema qué apps responden a VIEW de vídeo/audio.
+        listOf("video/mp4", "audio/mpeg").forEach { mime ->
+            runCatching {
+                val query = executeText(
+                    "cmd package query-activities -a android.intent.action.VIEW -t $mime",
+                    12_000,
+                )
+                val re = Regex("""([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+""")
+                re.findAll(query).forEach { match ->
+                    val pkg = match.groupValues[1]
+                    if (pkg in installed && pkg !in result) result[pkg] = TvPlayer(pkg, pkg)
+                }
             }
         }
 

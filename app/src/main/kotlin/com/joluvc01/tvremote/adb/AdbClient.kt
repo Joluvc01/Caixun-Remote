@@ -252,9 +252,14 @@ class AdbClient(
             throw IOException("tamaño de mensaje ADB inválido: $length")
         }
         val payload = if (length > 0) readFully(inp, length) else EMPTY
-        val actual = CRC32().apply { update(payload) }.value.toInt()
-        if (actual != crc) {
-            throw IOException("CRC ADB inválido (esperado ${crc.toUInt()}, recibido ${actual.toUInt()})")
+        // El adbd moderno de AOSP pone data_crc32 = 0 porque el campo está
+        // obsoleto (el adb oficial ya no lo comprueba). Se valida solo si el
+        // emisor lo calculó de verdad, para no rechazar a esta TV.
+        if (crc != 0) {
+            val actual = CRC32().apply { update(payload) }.value.toInt()
+            if (actual != crc) {
+                throw IOException("CRC ADB inválido (esperado ${crc.toUInt()}, recibido ${actual.toUInt()})")
+            }
         }
         return Message(command, arg0, arg1, payload)
     }

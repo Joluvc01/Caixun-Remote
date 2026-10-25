@@ -48,6 +48,19 @@ class AdbProtocolTest {
     }
 
     @Test
+    fun `acepta mensajes con crc cero como el adbd moderno`() {
+        FakeAdbd(authOffset = 1, output = "ok".toByteArray(), zeroCrc = true).use { fake ->
+            val client = AdbClient("127.0.0.1", fake.port, KEY)
+            try {
+                client.connect(5_000)
+                assertEquals("ok", String(client.exec("echo", 5_000), Charsets.UTF_8))
+            } finally {
+                client.close()
+            }
+        }
+    }
+
+    @Test
     fun `rechaza una cabecera con magic invalido`() {
         FakeAdbd(authOffset = 1, output = ByteArray(0), corruptMagic = true).use { fake ->
             val client = AdbClient("127.0.0.1", fake.port, KEY)
@@ -64,6 +77,7 @@ class AdbProtocolTest {
         private val authOffset: Int,
         private val output: ByteArray,
         private val corruptMagic: Boolean = false,
+        private val zeroCrc: Boolean = false,
     ) : Closeable {
 
         private val server = ServerSocket(0)
@@ -167,7 +181,7 @@ class AdbProtocolTest {
             payload: ByteArray,
             badMagic: Boolean = false,
         ) {
-            val crc = CRC32().apply { update(payload) }.value.toInt()
+            val crc = if (zeroCrc) 0 else CRC32().apply { update(payload) }.value.toInt()
             val header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(command)
                 .putInt(arg0)
