@@ -1,4 +1,4 @@
-import com.joluvc01.tvremote.AdbClient;
+import com.joluvc01.tvremote.adb.AdbClient;
 
 import java.io.File;
 import java.nio.file.Files;

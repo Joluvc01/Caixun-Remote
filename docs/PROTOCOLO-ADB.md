@@ -1,8 +1,9 @@
 # Protocolo ADB de la Caixun Apollo Pro4K
 
 Notas de ingeniería inversa y referencia de la implementación que hay en
-`AdbClient.java`. Sirve para entender por qué el cliente no usa ninguna
-librería y por qué el handshake difiere del estándar de AOSP.
+`AdbClient.kt`. Sirve para entender por qué el cliente no usa ninguna librería
+ADB y por qué el handshake difiere del estándar de AOSP. Incluye también el
+flujo de multimedia (HTTP + `Range`) que usa la v2.
 
 ---
 
@@ -34,6 +35,9 @@ Comandos usados:
 | `WRTE` | `0x45545257` | datos del stream |
 | `CLSE` | `0x45534c43` | cierre del stream |
 
+El cliente valida `magic` y el CRC de cada mensaje recibido, y limita
+`data_length` a 16 MiB para no reservar memoria con una cabecera corrupta.
+
 ---
 
 ## 2. Handshake
@@ -42,8 +46,8 @@ Comandos usados:
 
 ```
 host → TV   CNXN  version=0x01000001  maxdata=262144  "host::\0"
-TV → host   AUTH  arg0=1  token(20 B)
-host → TV   AUTH  arg0=2  firma(256 B)
+TV → host   AUTH  arg0=base  token(20 B)
+host → TV   AUTH  arg0=base+1  firma(256 B)
 TV → host   CNXN  "device::ro.product.name=Caixun_4K_ATV3;…"
 ```
 
@@ -53,10 +57,10 @@ Tiempo medido en la LAN: **150–220 ms**.
 
 ```
 host → TV   CNXN
-TV → host   AUTH  arg0=1  token₁
-host → TV   AUTH  arg0=2  firma(token₁)      ← se verifica contra adb_keys y falla
-TV → host   AUTH  arg0=1  token₂             ← "rechazada, prueba otra vez"
-host → TV   AUTH  arg0=3  clave pública      ← blob de ~313 B
+TV → host   AUTH  base      token₁
+host → TV   AUTH  base+1    firma(token₁)      ← se verifica contra adb_keys y falla
+TV → host   AUTH  base      token₂             ← "rechazada, prueba otra vez"
+host → TV   AUTH  base+2    clave pública      ← blob de ~313 B
 TV          (muestra «¿Permitir depuración por USB?»)
 usuario     (marca «Permitir siempre» + Permitir)
 TV → host   CNXN
@@ -65,7 +69,7 @@ TV → host   CNXN
 Si el usuario pulsa **Cancelar**, la TV no responde y el socket acaba en
 timeout; el cliente lo traduce a «la TV rechazó la clave».
 
-### 2.3 Los valores de `AUTH` están desplazados +1
+### 2.3 Los valores de `AUTH` están desplazados +1… pero no se fijan
 
 En AOSP: `TOKEN=0`, `SIGNATURE=1`, `RSAPUBLICKEY=2`.
 En este adbd (MStar/MediaTek): **`TOKEN=1`, `SIGNATURE=2`, `RSAPUBLICKEY=3`**.
@@ -74,7 +78,18 @@ Consecuencias prácticas:
 
 - Esperar `arg0=0` para el token hace que el cliente se quede bloqueado.
 - Responder la firma con `arg0=1` no produce ninguna respuesta (la TV lo ignora).
-- La clave pública **solo** se acepta con `arg0=3`.
+- La clave pública **solo** se acepta con `base+2`.
+
+La v2 no asume un desplazamiento concreto. En el primer mensaje `AUTH` guarda
+`tokenArg = arg0` y a partir de ahí responde:
+
+```
+firma        → AUTH  tokenArg + 1
+clave pública → AUTH  tokenArg + 2
+```
+
+Así el mismo APK funciona con esta TV (`1/2/3`) y con un adbd AOSP estándar
+(`0/1/2`). Los tests JVM cubren ambos casos con un adbd simulado.
 
 ---
 
@@ -98,19 +113,19 @@ se obtiene:
 ```
 
 Por eso `Signature.getInstance("SHA1withRSA")` falla (hashea dos veces).
-La implementación correcta:
+La implementación correcta (Kotlin):
 
-```java
-byte[] prefix = {
-    0x30, (byte) (13 + token.length),   // SEQUENCE
+```kotlin
+val prefix = byteArrayOf(
+    0x30, (13 + token.size).toByte(),   // SEQUENCE
     0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, // SHA-1
-    0x04, (byte) token.length           // OCTET STRING
-};
-byte[] digestInfo = concat(prefix, token);
+    0x04, token.size.toByte(),          // OCTET STRING
+)
+val digestInfo = prefix + token
 
-Cipher c = Cipher.getInstance("RSA/ECB/PKCS1Padding");
-c.init(Cipher.ENCRYPT_MODE, clavePrivada);   // "cifrar" con la privada = firmar
-byte[] firma = c.doFinal(digestInfo);        // 256 B para RSA-2048
+val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
+cipher.init(Cipher.ENCRYPT_MODE, clavePrivada)  // "cifrar" con la privada = firmar
+val firma = cipher.doFinal(digestInfo)          // 256 B para RSA-2048
 ```
 
 > Ojo con el byte de longitud: `0x21` para un token de 20 B. Un valor erróneo
@@ -125,7 +140,11 @@ Formato de `adb_auth_host.cpp`:
 ```
 
 El comentario usado es `caixun-remote@android\0`; el total resultante son
-313 B. Cualquier otro `arg0` distinto de 3 se ignora.
+313 B. Cualquier otro `arg0` distinto de `base+2` se ignora.
+
+La clave se genera una vez (RSA 2048) y se guarda en `files/keys/adbkey` y
+`adbkey.pub` (Base64 de PKCS#8 y X.509). La app muestra una huella de 8 bytes
+SHA-256 de la clave pública para compararla con la del diálogo de la TV.
 
 ---
 
@@ -146,6 +165,8 @@ host → TV   CLSE  arg0=N  arg1=remoteId
 - Los `OKAY` de vuelta son obligatorios: sin ellos el emisor puede bloquearse.
 - El destino **debe** terminar en `\0`.
 - La salida llega en varios `WRTE`; hay que concatenar hasta `CLSE`.
+- Si llega un `OPEN` de la TV (stream inverso, p. ej. `reverse`), el cliente lo
+  rechaza con `CLSE`: no se usa.
 
 ### Servicios observados en esta TV
 
@@ -156,7 +177,9 @@ host → TV   CLSE  arg0=N  arg1=remoteId
 | `exec-in:<cmd>` | no probado |
 | `sync:` | no probado (no se usa) |
 
-Por eso la captura de pantalla va por `shell:screencap -p`.
+Por eso todo va por `shell:` y la captura de pantalla usa
+`shell:screencap -p`. `AdbClient.exec()` mantiene la posibilidad de usar
+`exec-out:` si algún día hace falta, pero la app no lo usa con esta TV.
 
 ---
 
@@ -173,9 +196,9 @@ Init wrapper sys mutex successful…    (44 B)
 \x89PNG\r\n\x1a\n …                   (PNG completo)
 ```
 
-Solución: buscar la firma `89 50 4E 47 0D 0A 1A 0A` y recortar desde ahí
-(`pngOffset()` en `MainActivity`). El PNG llega íntegro: el PTY de `shell:`
-no altera los bytes.
+Solución: buscar la firma `89 50 4E 47 0D 0A 1A 0A` y recortar desde ahí. En
+la v2 lo hace `pngOffset()` en `MainViewModel.kt`. El PNG llega íntegro: el PTY
+de `shell:` no altera los bytes.
 
 ---
 
@@ -186,12 +209,17 @@ no altera los bytes.
 | Cruceta | `input keyevent KEYCODE_DPAD_UP` (etc.) |
 | OK | `input keyevent KEYCODE_DPAD_CENTER` |
 | Atrás / Inicio / Apps | `KEYCODE_BACK` / `KEYCODE_HOME` / `KEYCODE_APP_SWITCH` |
-| Entradas | `input keyevent KEYCODE_TV_INPUT` |
+| Entradas / TV | `KEYCODE_TV_INPUT` / `KEYCODE_TV` |
 | Volumen / Mute | `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` / `KEYCODE_VOLUME_MUTE` |
-| Power | `input keyevent KEYCODE_POWER` |
+| Reproducción | `KEYCODE_MEDIA_PREVIOUS`, `REWIND`, `PLAY_PAUSE`, `FAST_FORWARD`, `NEXT` |
+| Encender | `KEYCODE_WAKEUP` (o Wake-on-LAN si no hay conexión) |
+| Apagar | `KEYCODE_SLEEP` (por defecto) o `KEYCODE_POWER` |
 | Lanzar app | `monkey -p <pkg> -c android.intent.category.LEANBACK_LAUNCHER 1` |
 | Texto | `input text <texto escapado>` |
 | Captura | `screencap -p` |
+| MAC de la TV | `cat /sys/class/net/*/address` |
+| Paquetes instalados | `pm list packages` |
+| Reproductores de vídeo | `cmd package query-activities -a android.intent.action.VIEW -t video/mp4` |
 
 Notas:
 
@@ -199,6 +227,9 @@ Notas:
 - Caracteres especiales del shell se escapan con `\`.
 - `KEYCODE_TV_INPUT` abre el selector de entradas; el botón físico del mando
   usa `KEYCODE_TV` y abre Live TV, por eso el mando propio usa el primero.
+- La MAC se filtra para descartar `00:00:00:00:00:00` y direcciones multicast.
+- `KEYCODE_SLEEP` no alterna el estado (mejor para «apagar»); si la TV no
+  responde, la app ofrece `KEYCODE_POWER` como opción.
 
 ---
 
@@ -209,11 +240,19 @@ Notas:
 | `Socket.connect` | 5 s |
 | Handshake normal | 15 s |
 | Espera del diálogo de autorización | 60–120 s |
-| Comando shell | 8 s |
-| Captura | 20 s |
+| Comando shell | 8 s (4 s en la repetición al mantener) |
+| Captura | 25 s |
+| Lanzar reproducción | 15 s |
 
-Si un comando falla, `MainActivity.run()` cierra el cliente, reconecta y
-reintenta **una vez**; si vuelve a fallar, muestra «Fallo: …».
+La v2 sustituye el `ExecutorService` de la v1 por un **mutex de corrutinas**:
+todas las órdenes se serializan, y el estado se publica con `StateFlow`.
+
+- `execute()`: si el comando falla, cierra el cliente, reconecta y reintenta
+  **una vez**. Si vuelve a fallar, el error llega a la UI.
+- `fire()`: se usa al mantener pulsada una tecla. Solo envía si ya hay
+  conexión y **no reconecta**, para no encadenar handshakes si la TV se cayó.
+- `close()` no espera al mutex: al cerrar el socket, una lectura bloqueada se
+  desbloquea de inmediato.
 
 ### Observaciones de campo
 
@@ -226,10 +265,100 @@ reintenta **una vez**; si vuelve a fallar, muestra «Fallo: …».
   resolverlo sin reiniciar nada.
 - `uiautomator dump` no ve los nodos del launcher (vistas custom), así que la
   verificación visual se hizo con capturas.
+- El adbd de esta TV no responde a `exec-out:` (0 bytes). Todo va por `shell:`.
 
 ---
 
-## 8. Cómo reproducir el handshake
+## 8. Multimedia: HTTP con `Range`
+
+La v2 no copia archivos a la TV. El móvil publica el archivo en un servidor
+HTTP propio y la TV lo abre con un intent.
+
+### 8.1 Flujo
+
+```
+Móvil                                   TV
+  │  publica URL con token               │
+  │  am start -a VIEW -d <url> -t <mime> │
+  ├─────────────────────────────────────►│
+  │                                      │  el reproductor pide la URL
+  │◄───────────── GET /m/<token>/<nombre>┤
+  │───────────── 200 / 206 + bytes ─────►│
+  │◄───────────── GET Range: bytes=… ────┤  (adelantar / reanudar)
+```
+
+Comando exacto:
+
+```
+am start -a android.intent.action.VIEW -d '<url>' -t '<mime>' [-p <paquete>]
+```
+
+- La URL se compone con la IP local que esté en la **misma subred que la TV**
+  (evita elegir una interfaz VPN o de otro rango).
+- El nombre del archivo va URL-encoded al final:
+  `http://<ip>:<puerto>/m/<token>/<nombre>`. Algunos reproductores deducen el
+  contenedor por la extensión; el servidor solo usa el token.
+- El token son 16 bytes aleatorios (128 bits) en hexadecimal.
+- Si `am start` devuelve `Error: Activity not started`, `unable to resolve
+  Intent` o similar, la app lo muestra como error de reproducción.
+
+### 8.2 Servidor
+
+- `ServerSocket` en todas las interfaces; si el puerto configurado está
+  ocupado, cae a `ServerSocket(0)` (puerto efímero) y lo publica en la UI.
+- Un hilo por conexión (`newCachedThreadPool`), daemon.
+- `GET` y `HEAD`; `405` para el resto.
+- `/health` devuelve `ok` (diagnóstico).
+- Token desconocido → `404`.
+
+### 8.3 Cabecera `Range`
+
+Se soportan las tres formas:
+
+| Cabecera | Respuesta |
+|---|---|
+| `bytes=100-499` | `206`, `Content-Range: bytes 100-499/total` |
+| `bytes=500-` | `206`, desde 500 hasta el final |
+| `bytes=-200` | `206`, últimos 200 bytes |
+| sin `Range` | `200`, archivo completo |
+| fuera de rango / mal formada | `416`, `Content-Range: bytes */total` |
+
+- El final se recorta al tamaño real del archivo.
+- El parser está aislado en `HttpRange.kt` y cubierto por 8 tests JVM.
+- La lectura usa `ParcelFileDescriptor.AutoCloseInputStream`, que cierra
+  también el descriptor (evita dobles cierres de fd). Se salta al offset con
+  `channel.position()` y, si falla, con `skip()`.
+
+### 8.4 Servicio en primer plano
+
+`MediaStreamService` (`foregroundServiceType="dataSync"`) mantiene el proceso
+vivo mientras la TV reproduce, aunque se apague la pantalla del móvil o se
+salga de la app. La notificación muestra el archivo y tiene un botón
+**Detener**, que cierra el servidor y para el servicio.
+
+En Android 13+ se pide `POST_NOTIFICATIONS`; sin él la emisión sigue
+funcionando, pero la notificación puede no mostrarse.
+
+---
+
+## 9. Encendido: Wake-on-LAN
+
+Si la TV no responde a ADB, la app envía un **magic packet**:
+
+```
+6 × 0xFF + MAC repetida 16 veces = 102 bytes
+```
+
+- Se manda a `255.255.255.255` y a la IP de la TV, en los puertos **9 y 7**.
+- Después reintenta la conexión ADB 6 veces (~30 s en total) y, si conecta,
+  envía `KEYCODE_WAKEUP`.
+- La MAC se lee de `/sys/class/net/*/address` y se guarda en ajustes.
+- Requiere que la TV tenga activado WoL / «red en modo de espera»; si no, solo
+  funciona el `KEYCODE_WAKEUP` cuando adbd sigue vivo.
+
+---
+
+## 10. Cómo reproducir el handshake
 
 Con las herramientas del proyecto:
 
@@ -239,11 +368,13 @@ javac -d /tmp/prototest test/DumpProxy.java
 java -cp /tmp/prototest DumpProxy 5556 192.168.1.17 5555 &
 adb connect 127.0.0.1:5556
 
-# 2. Probar la firma contra la TV con la clave del portátil
-javac -d /tmp/prototest app/src/main/java/com/joluvc01/tvremote/AdbClient.java test/ProtoTest.java
-java -cp /tmp/prototest ProtoTest 192.168.1.17 5555
+# 2. Probar contra la TV (usa el AdbClient Kotlin ya compilado por Gradle)
+./test/run-prototest.sh 192.168.1.17 5555
 
 # 3. Probar el flujo de clave nueva (pide aceptar el diálogo en la TV)
 javac -d /tmp/prototest test/PubProbe.java
 java -cp /tmp/prototest PubProbe 3 192.168.1.17 5555 120 /tmp/clave-nueva
 ```
+
+Los tests automáticos del protocolo (sin TV) están en
+`app/src/test/kotlin/…` y se ejecutan con `./gradlew testDebugUnitTest`.
