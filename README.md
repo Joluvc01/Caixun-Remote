@@ -18,9 +18,11 @@ implementado a mano en Kotlin.
 > **Probado en la TV real (24/10/2026):** handshake en 192–313 ms, `echo`, modelo
 > `Apollo Pro4K TV`, navegación, captura PNG y reproducción de un MP4 por HTTP
 > con `Range` (`bytes=48-` → `206`) usando el reproductor TCL integrado. La MAC
-> se lee con `ip link` porque `/sys/class/net` está bloqueado para el shell. La
-> TV informa `network_wol=1` y `network_wow=1`, así que el apagado/encendido
-> completo tiene buena pinta, pero queda por probar.
+> se lee con `ip link` porque `/sys/class/net` está bloqueado para el shell.
+> Apagado/encendido verificado: `KEYCODE_SLEEP` deja `mWakefulness=Asleep` con
+> adbd vivo y `KEYCODE_WAKEUP` la despierta. La TV informa `network_wol=1` y
+> `network_wow=1`, así que Wake-on-LAN queda como respaldo si algún día se apaga
+> del todo.
 
 ---
 
@@ -214,9 +216,12 @@ sistema dice que puede abrir vídeo o audio. El elegido se usa con `-p
 
 | Estado de la TV | Qué hace la app |
 |---|---|
-| Encendida y con ADB accesible | `input keyevent KEYCODE_WAKEUP` |
-| Apagada / en standby | **Wake-on-LAN** (magic packet) y reintentos de conexión durante ~30 s |
+| Encendida o en standby con ADB accesible | `input keyevent KEYCODE_WAKEUP` |
+| Apagada del todo / adbd inaccesible | **Wake-on-LAN** (magic packet) y reintentos de conexión durante ~30 s |
 
+- **Verificado en esta TV**: `KEYCODE_SLEEP` deja `mWakefulness=Asleep` y adbd
+  sigue respondiendo; `KEYCODE_WAKEUP` vuelve a `Awake`. En la práctica el botón
+  **Encender** usa `WAKEUP` (no hace falta WoL), pero WoL queda como respaldo.
 - El magic packet se envía al broadcast (`255.255.255.255`) y también a la IP
   de la TV, en los puertos **9 y 7**.
 - Para que funcione, la TV debe tener activado Wake-on-LAN / «red en modo de

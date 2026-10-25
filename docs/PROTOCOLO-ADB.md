@@ -362,12 +362,17 @@ Si la TV no responde a ADB, la app envía un **magic packet**:
 - Se manda a `255.255.255.255` y a la IP de la TV, en los puertos **9 y 7**.
 - Después reintenta la conexión ADB 6 veces (~30 s en total) y, si conecta,
   envía `KEYCODE_WAKEUP`.
-- La MAC se lee de `/sys/class/net/*/address` y se guarda en ajustes.
+- La MAC se obtiene de `ip link` (respaldo: `cat /sys/class/net/…/address`) y
+  se guarda en ajustes.
 - Requiere que la TV tenga activado WoL / «red en modo de espera»; si no, solo
   funciona el `KEYCODE_WAKEUP` cuando adbd sigue vivo.
-- En esta TV, `settings get global network_wol` = `1`, `network_wow` = `1` y
-  `wifi_sleep_policy` = `2` (no dormir la Wi-Fi): WoWLAN está habilitado a nivel
-  de sistema. El ciclo completo de apagado/encendido queda pendiente de probar.
+- **Ciclo verificado en esta TV (24/10/2026):** `input keyevent KEYCODE_SLEEP` →
+  `mWakefulness=Asleep`, el puerto 5555 sigue abierto y adbd responde;
+  `input keyevent KEYCODE_WAKEUP` → `mWakefulness=Awake` y vuelve al launcher.
+  En standby, por tanto, no hace falta WoL: el botón «Encender» usa `WAKEUP`.
+- Si algún día se apaga del todo (sin adbd), WoL queda como respaldo:
+  `settings get global network_wol` = `1`, `network_wow` = `1` y
+  `wifi_sleep_policy` = `2` (no dormir la Wi-Fi).
 
 ---
 
