@@ -8,13 +8,14 @@ import com.joluvc01.tvremote.adb.ConnState
 import com.joluvc01.tvremote.adb.TvPlayer
 import com.joluvc01.tvremote.media.MediaItem
 import com.joluvc01.tvremote.util.Shell
+import com.joluvc01.tvremote.util.YouTubeLink
 import java.io.IOException
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
@@ -38,15 +39,15 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
-    val messages: SharedFlow<String> = _messages.asSharedFlow()
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages: Flow<String> = _messages.receiveAsFlow()
 
     init {
         viewModelScope.launch {
             val s = settings.value
             if (!s.autoConnect) return@launch
             runCatching {
-                container.connection.connect(s.host, s.port, 120_000)
+                container.connection.ensureConnected(s.host, s.port, 120_000, quiet = true)
                 detectPlayersQuietly()
                 learnMacQuietly()
             }
@@ -225,6 +226,34 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         container.settings.update { it.copy(streamPort = port.coerceIn(0, 65535)) }
     }
 
+    // ------------------------------------------------------------- compartir
+
+    /**
+     * Abre en SmartTube el enlace de YouTube que llega desde la hoja de
+     * compartir del móvil (YouTube envía `ACTION_SEND` con `text/plain`).
+     */
+    fun openSharedText(text: String?) {
+        val link = YouTubeLink.extract(text.orEmpty())
+        if (link == null) {
+            message("No encontré un enlace de YouTube en lo compartido")
+            return
+        }
+        launchBusy {
+            ensureConnected()
+            val pkg = findSmartTube()
+            val command = "am start -a android.intent.action.VIEW -d ${Shell.quote(link)} -p $pkg"
+            val output = container.connection.executeText(command, 15_000)
+            val failure = ERROR_MARKERS.firstOrNull { output.contains(it, ignoreCase = true) }
+            if (failure != null) {
+                throw IOException(
+                    "La TV no pudo abrir el enlace en SmartTube. " +
+                        (output.lineSequence().firstOrNull { it.isNotBlank() } ?: failure)
+                )
+            }
+            message("Abriendo en SmartTube: $link")
+        }
+    }
+
     // ------------------------------------------------------------ ajustes
 
     fun resetKey() {
@@ -246,6 +275,23 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     }
 
     // ------------------------------------------------------------- internos
+
+    /** Conecta si hace falta, sin cerrar una conexión ya establecida. */
+    private suspend fun ensureConnected() {
+        val s = settings.value
+        container.connection.ensureConnected(s.host, s.port, 120_000, quiet = false)
+    }
+
+    /** Paquete de SmartTube instalado en la TV (stable, beta o fork). */
+    private suspend fun findSmartTube(): String {
+        val installed = container.connection.executeText("pm list packages", 12_000)
+            .lineSequence()
+            .map { it.trim().removePrefix("package:") }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        return SMARTTUBE_PACKAGES.firstOrNull { it in installed }
+            ?: throw IOException("SmartTube no está instalado en la TV")
+    }
 
     private suspend fun detectPlayersQuietly() {
         if (_players.value.isNotEmpty() || !container.connection.isConnected()) return
@@ -278,7 +324,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     }
 
     private fun message(text: String) {
-        _messages.tryEmit(text)
+        _messages.trySend(text)
     }
 
     private fun message(error: Throwable) {
@@ -305,5 +351,23 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     class Factory(private val app: TvRemoteApp) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = MainViewModel(app) as T
+    }
+
+    private companion object {
+        /** SmartTube stable y variantes habituales. */
+        val SMARTTUBE_PACKAGES = listOf(
+            "org.smarttube.stable",
+            "org.smarttube.beta",
+            "com.teamsmart.videomanager.tv",
+            "com.liskovsoft.smarttubetv.beta",
+        )
+
+        /** Salidas de `am start` que indican que la TV no abrió nada. */
+        val ERROR_MARKERS = listOf(
+            "Error: Activity not started",
+            "unable to resolve Intent",
+            "Error type 3",
+            "Exception occurred",
+        )
     }
 }

@@ -55,6 +55,20 @@ class TvConnection(
         mutex.withLock { connectLocked(host, port, waitMs, quiet) }
     }
 
+    /**
+     * Conecta solo si no hay una conexión viva al mismo destino. Evita que dos
+     * flujos simultáneos (arranque automático y enlace compartido) cierren y
+     * reabran el socket sin necesidad.
+     */
+    suspend fun ensureConnected(host: String, port: Int, waitMs: Int = 120_000, quiet: Boolean = false) {
+        mutex.withLock {
+            if (client?.isConnected() == true && currentHost == host && currentPort == port) {
+                return@withLock
+            }
+            connectLocked(host, port, waitMs, quiet)
+        }
+    }
+
     suspend fun disconnect() = mutex.withLock {
         closeLocked()
         _state.value = ConnState.Disconnected

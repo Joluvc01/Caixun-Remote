@@ -1,6 +1,7 @@
 package com.joluvc01.tvremote
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -40,5 +41,24 @@ class MainActivity : ComponentActivity() {
                 AppRoot(viewModel)
             }
         }
+
+        // Al rotar se recrea la actividad con el mismo intent: no reenviar.
+        if (savedInstanceState == null) handleShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /** Recibe enlaces de YouTube compartidos desde la hoja de compartir. */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        if (intent.type?.startsWith("text/") != true) return
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            ?: intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        viewModel.openSharedText(text)
     }
 }

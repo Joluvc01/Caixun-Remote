@@ -349,6 +349,29 @@ salga de la app. La notificación muestra el archivo y tiene un botón
 En Android 13+ se pide `POST_NOTIFICATIONS`; sin él la emisión sigue
 funcionando, pero la notificación puede no mostrarse.
 
+### 8.5 Enlaces de YouTube a SmartTube
+
+`MainActivity` declara un filtro `ACTION_SEND` + `text/plain` para aparecer en
+la hoja de compartir. YouTube envía el título y una URL de `youtu.be`;
+`YouTubeLink.kt` extrae la primera URL de YouTube, la normaliza a
+`https://www.youtube.com/watch?v=<id>` y descarta el resto del texto.
+
+SmartTube (`org.smarttube.stable` 32.47) declara `VIEW` para los esquemas
+`youtube` y `vnd.youtube`, y su `SplashActivity` resuelve la URL. Basta con:
+
+```
+am start -a android.intent.action.VIEW \
+  -d 'https://www.youtube.com/watch?v=<id>' -p org.smarttube.stable
+```
+
+Verificado: la TV pasa a
+`org.smarttube.stable/com.liskovsoft.smartyoutubetv2.tv.ui.playback.PlaybackActivity`
+y reproduce el vídeo, incluso si SmartTube ya estaba con otro. El paquete se
+detecta con `pm list packages` entre las variantes stable/beta conocidas.
+
+La app no reproduce YouTube en el móvil ni descarga el vídeo: solo manda el
+enlace por ADB.
+
 ---
 
 ## 9. Encendido: Wake-on-LAN

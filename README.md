@@ -2,14 +2,15 @@
 
 App Android que controla la TV **Caixun Apollo Pro4K** por Wi-Fi usando el
 protocolo **ADB** directamente sobre TCP (`5555`), y que además le envía vídeos
-y audios **por streaming** desde el propio móvil. No necesita root, no instala
-nada en la TV y no depende de librerías ADB externas: el protocolo está
-implementado a mano en Kotlin.
+y audios **por streaming** desde el propio móvil. Si compartes un vídeo de
+YouTube desde el móvil, la app lo abre en **SmartTube** en la TV. No necesita
+root, no instala nada en la TV y no depende de librerías ADB externas: el
+protocolo está implementado a mano en Kotlin.
 
 - Paquete: `com.joluvc01.tvremote`
 - Nombre en el móvil: **Caixun Remote**
-- Versión: 2.0 (versionCode 2), minSdk 26, targetSdk 34
-- APK listo para instalar: `dist/caixun-remote-2.0.apk`
+- Versión: 2.1 (versionCode 3), minSdk 26, targetSdk 34
+- APK listo para instalar: `dist/caixun-remote-2.1.apk`
 - Interfaz: **Mando · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
 
 > Actualiza sobre la v1.0 sin desinstalar: se mantienen el mismo paquete y la
@@ -22,7 +23,8 @@ implementado a mano en Kotlin.
 > Apagado/encendido verificado: `KEYCODE_SLEEP` deja `mWakefulness=Asleep` con
 > adbd vivo y `KEYCODE_WAKEUP` la despierta. La TV informa `network_wol=1` y
 > `network_wow=1`, así que Wake-on-LAN queda como respaldo si algún día se apaga
-> del todo.
+> del todo. Compartir un enlace de YouTube abre SmartTube en
+> `PlaybackActivity`, tanto si estaba cerrado como si reproducía otro vídeo.
 
 ---
 
@@ -48,12 +50,12 @@ indica; también se puede instalar VLC en la TV.
 
 ### Opción A — desde el APK
 
-1. Copia `dist/caixun-remote-2.0.apk` al móvil (cable, nube o servidor local).
+1. Copia `dist/caixun-remote-2.1.apk` al móvil (cable, nube o servidor local).
    Por ejemplo, desde el portátil:
    ```bash
    cd ~/Projects/tv_remote_adb/dist
    python3 -m http.server 8000 --bind 0.0.0.0
-   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.0.apk
+   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.1.apk
    ```
 2. Abre el APK y permite «instalar apps de origen desconocido» cuando lo pida.
 3. Abre **Caixun Remote**.
@@ -77,7 +79,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 29 tests JVM (protocolo ADB, Range, MAC, utilidades)
+./gradlew testDebugUnitTest      # 38 tests JVM (protocolo ADB, Range, MAC, YouTube, utilidades)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -120,7 +122,7 @@ reintenta una vez.
 | Volumen | Silencio | `KEYCODE_VOLUME_MUTE` |
 | Navegación | TV | `KEYCODE_TV` |
 | Multimedia | ⏮ ⏪ ⏯ ⏩ ⏭ | `KEYCODE_MEDIA_PREVIOUS`, `REWIND`, `PLAY_PAUSE`, `FAST_FORWARD`, `NEXT` |
-| Energía | Encender | `KEYCODE_WAKEUP` o Wake-on-LAN (ver §6) |
+| Energía | Encender | `KEYCODE_WAKEUP` o Wake-on-LAN (ver §7) |
 | Energía | Apagar | `KEYCODE_SLEEP` (por defecto) o `KEYCODE_POWER` |
 | Captura | Captura | `screencap -p`, se muestra en un diálogo |
 | Texto | campo + Enviar | `input text …` (limpia el campo al enviar) |
@@ -203,16 +205,72 @@ Kodi, Nova Video Player, Stremio, Google TV, reproductor TCL) con lo que el
 sistema dice que puede abrir vídeo o audio. El elegido se usa con `-p
 <paquete>`; «Automático» deja que la TV decida.
 
-> En la TV probada no hay VLC: el reproductor web de TCL
-> (`com.tcl.browser`) es el que abre los MP4 por HTTP y usa `Range`. La app lo
-> muestra como **Reproductor TCL** y «Automático» también lo resuelve.
+> En la TV probada están **VLC 3.7.1** (`org.videolan.vlc`) y el reproductor web
+> de TCL (`com.tcl.browser`); ambos abren HTTP. VLC es la opción recomendada
+> para audio y para archivos que el navegador no reconozca. La app muestra los
+> dos y «Automático» también los resuelve.
+>
+> La primera vez que se abre VLC en la TV puede pedir acceso a los archivos:
+> concédelo (o pulsa Atrás) y vuelve a enviar el archivo. Para el streaming por
+> HTTP no se copia nada.
 
 > El móvil debe seguir encendido y en la misma Wi-Fi mientras se reproduce. No
 > se ocupa espacio en la TV y se puede adelantar desde el reproductor de la TV.
 
+### Música del móvil: Bluetooth o Wi-Fi
+
+La TV informa `A2DP Source State: Enabled` pero `A2DP Sink State: Disabled`.
+Puede enviar audio a unos auriculares Bluetooth, pero **no puede recibir audio
+del móvil como altavoz**: el perfil A2DP sink está desactivado en el firmware.
+Por eso emparejar el móvil con la TV no sirve para oír música en ella.
+
+La alternativa que ya funciona es la misma pestaña **Multimedia**:
+
+1. Añade la canción con «Añadir archivos» (MP3, M4A, FLAC…).
+2. Elige **VLC** como reproductor.
+3. Pulsa la canción: el móvil la sirve por Wi-Fi y VLC la reproduce en la TV.
+4. Controla la reproducción con ⏯ ⏮ ⏭ de la pestaña **Mando**
+   (`KEYCODE_MEDIA_*`), sin usar YouTube.
+
 ---
 
-## 6. Encendido y apagado
+## 6. Compartir un vídeo de YouTube en SmartTube
+
+La app se registra como destino de **`ACTION_SEND` `text/plain`**, así que
+aparece en la hoja de compartir de Android. Para enviar un vídeo a la TV:
+
+1. En YouTube (o en el navegador), pulsa **Compartir** y elige **Caixun
+   Remote**.
+2. La app extrae el enlace y lo normaliza:
+   - `youtu.be/<id>` → `https://www.youtube.com/watch?v=<id>`
+   - `/shorts/<id>`, `/live/<id>`, `/embed/<id>` → `watch?v=<id>`
+   - `music.youtube.com` y `m.youtube.com` → `www.youtube.com`
+   - Las listas (`/playlist?list=…`) se conservan.
+3. Conecta con la TV si hacía falta y ejecuta:
+
+   ```
+   am start -a android.intent.action.VIEW \
+     -d 'https://www.youtube.com/watch?v=<id>' \
+     -p org.smarttube.stable
+   ```
+
+4. SmartTube abre el vídeo en la TV. Si ya estaba reproduciendo otro, cambia
+   al nuevo.
+
+- Requiere **SmartTube** en la TV. Se reconocen `org.smarttube.stable`,
+  `org.smarttube.beta`, `com.teamsmart.videomanager.tv` y
+  `com.liskovsoft.smarttubetv.beta`.
+- Solo se envía el enlace: el vídeo lo reproduce SmartTube directamente desde
+  Internet, no se copia ni se reenvía desde el móvil.
+- Si el texto compartido no contiene ningún enlace de YouTube, la app avisa y
+  no toca la TV.
+- Verificado en la TV real: el intent abre
+  `org.smarttube.stable/…PlaybackActivity` y reproduce el vídeo; también
+  funciona si SmartTube ya estaba abierto con otro vídeo.
+
+---
+
+## 7. Encendido y apagado
 
 | Estado de la TV | Qué hace la app |
 |---|---|
@@ -236,7 +294,7 @@ sistema dice que puede abrir vídeo o audio. El elegido se usa con `-p
 
 ---
 
-## 7. Solución de problemas
+## 8. Solución de problemas
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
@@ -264,7 +322,7 @@ clave del móvil y fuerza a la TV a pedir autorización otra vez.
 
 ---
 
-## 8. Seguridad
+## 9. Seguridad
 
 - La clave privada RSA vive **solo en el móvil**, en el directorio privado de
   la app. No se envía nunca; solo se envía la firma y, la primera vez, la
@@ -281,7 +339,7 @@ clave del móvil y fuerza a la TV a pedir autorización otra vez.
 
 ---
 
-## 9. Estructura del proyecto
+## 10. Estructura del proyecto
 
 ```
 tv_remote_adb/
@@ -289,7 +347,7 @@ tv_remote_adb/
 │   ├── build.gradle.kts               # Compose, Material 3, versiones
 │   └── src/
 │       ├── main/
-│       │   ├── AndroidManifest.xml    # INTERNET, FGS dataSync, MainActivity, servicio
+│       │   ├── AndroidManifest.xml    # INTERNET, FGS dataSync, MainActivity (+ compartir), servicio
 │       │   ├── kotlin/com/joluvc01/tvremote/
 │       │   │   ├── adb/
 │       │   │   │   ├── AdbClient.kt        # protocolo ADB (handshake, auth, streams)
@@ -303,8 +361,8 @@ tv_remote_adb/
 │       │   │   │   ├── PlaybackManager.kt   # publica + am start + servicio
 │       │   │   │   └── MediaStreamService.kt# foreground service
 │       │   │   ├── ui/                      # Compose: AppRoot, Remote, Media, Settings
-│       │   │   ├── util/                    # IP local, MIME, escapado de shell
-│       │   │   ├── MainActivity.kt
+│       │   │   ├── util/                    # IP local, MIME, escapado de shell, enlaces de YouTube
+│       │   │   ├── MainActivity.kt          # UI y recepción de enlaces compartidos
 │       │   │   ├── MainViewModel.kt
 │       │   │   ├── SettingsStore.kt
 │       │   │   └── TvRemoteApp.kt
@@ -312,7 +370,7 @@ tv_remote_adb/
 │       └── test/kotlin/…                   # tests JVM del protocolo
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 ├── gradle/wrapper/                    # Gradle 8.9
-├── dist/caixun-remote-2.0.apk         # APK listo para instalar
+├── dist/caixun-remote-2.1.apk         # APK listo para instalar
 ├── docs/PROTOCOLO-ADB.md              # detalle del protocolo, AUTH y streaming
 ├── test/                              # herramientas de diagnóstico usadas
 └── README.md
@@ -330,11 +388,13 @@ tv_remote_adb/
   conexión, URL con token de 128 bits.
 - **`PlaybackManager.kt`**: publica el archivo, elige IP de la misma subred que
   la TV, lanza el intent y arranca el servicio.
+- **`YouTubeLink.kt`**: extrae y normaliza los enlaces de YouTube que llegan por
+  `ACTION_SEND` (vídeo, directo, shorts, música y listas).
 - **`MainViewModel.kt`**: todas las acciones y el estado observable de la UI.
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 29 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 38 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
@@ -345,12 +405,14 @@ tv_remote_adb/
   TV, elección de `wlan0` y descarte de MAC nulas o multicast.
 - `ActivityQueryTest`: parseo de `cmd package query-activities` en sus dos
   formatos (`packageName=` y `paquete/actividad`).
+- `YouTubeLinkTest`: extracción y normalización de enlaces de YouTube
+  (`youtu.be`, `watch`, `shorts`, `live`, `music.`, listas y texto con título).
 - `ProtocolUtilsTest`: magic packet, escapado de `input text`, comillas, MIME y
   tamaños.
 
 ---
 
-## 10. Herramientas de diagnóstico (`test/`)
+## 11. Herramientas de diagnóstico (`test/`)
 
 | Archivo | Para qué sirve |
 |---|---|
@@ -373,7 +435,7 @@ lanza la prueba. Requiere haber ejecutado antes `./gradlew assembleDebug`.
 
 ---
 
-## 11. Cómo se llegó al protocolo correcto
+## 12. Cómo se llegó al protocolo correcto
 
 1. El `adb` oficial conectaba, pero un cliente propio se quedaba esperando:
    el adbd de esta TV **no** usa los valores de `AUTH` del estándar.
@@ -394,7 +456,7 @@ multimedia) está en [`docs/PROTOCOLO-ADB.md`](docs/PROTOCOLO-ADB.md).
 
 ---
 
-## 12. Cambios habituales
+## 13. Cambios habituales
 
 - **Añadir una app al mando**: añadir la etiqueta→paquete en `apps`
   (`ui/RemoteScreen.kt`).
