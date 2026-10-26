@@ -32,11 +32,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,7 +61,8 @@ import androidx.compose.ui.unit.sp
 import com.joluvc01.tvremote.AppSettings
 import com.joluvc01.tvremote.Macro
 import com.joluvc01.tvremote.adb.ConnState
-import com.joluvc01.tvremote.adb.TvApp
+import com.joluvc01.tvremote.adb.VolumeState
+import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -68,17 +72,17 @@ import kotlinx.coroutines.launch
 fun RemoteScreen(
     settings: AppSettings,
     conn: ConnState,
-    apps: List<TvApp>,
+    volume: VolumeState?,
     macros: List<Macro>,
     onSaveConnection: (String, Int) -> Unit,
     onKey: (String) -> Unit,
     onHold: (String) -> Unit,
-    onLaunch: (String) -> Unit,
+    onVolume: (Int) -> Unit,
+    onRefreshVolume: () -> Unit,
     onText: (String) -> Unit,
     onPowerOn: () -> Unit,
     onPowerOff: () -> Unit,
     onScreenshot: () -> Unit,
-    onDetectApps: () -> Unit,
     onRunMacro: (Macro) -> Unit,
 ) {
     Column(
@@ -105,6 +109,13 @@ fun RemoteScreen(
             KeyButton("Silencio", Modifier.weight(1f)) { onKey("KEYCODE_VOLUME_MUTE") }
             KeyButton("TV", Modifier.weight(1f)) { onKey("KEYCODE_TV") }
         }
+
+        VolumeCard(
+            volume = volume,
+            connected = conn is ConnState.Connected,
+            onVolume = onVolume,
+            onRefresh = onRefreshVolume,
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KeyButton("⏮", Modifier.weight(1f)) { onKey("KEYCODE_MEDIA_PREVIOUS") }
@@ -141,40 +152,11 @@ fun RemoteScreen(
         }
 
         Text(
-            "Mantén pulsada la cruceta o el volumen para repetir. " +
-                "«Encender» usa Wake-on-LAN si la TV está apagada.",
+            "Mantén pulsada la cruceta para repetir. El deslizador cambia el volumen " +
+                "de la TV. «Encender» usa Wake-on-LAN si la TV está apagada.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "APPS",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onDetectApps) { Text("Actualizar", fontSize = 12.sp) }
-        }
-
-        if (apps.isEmpty()) {
-            Text(
-                "No se detectaron apps. Conecta la TV y pulsa «Actualizar».",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        apps.chunked(3).forEach { chunk ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                chunk.forEach { app ->
-                    KeyButton(app.label, Modifier.weight(1f)) { onLaunch(app.packageName) }
-                }
-                repeat(3 - chunk.size) {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-        }
 
         if (macros.isNotEmpty()) {
             Text(
@@ -298,6 +280,92 @@ private fun ConnectionCard(
 }
 
 @Composable
+private fun VolumeCard(
+    volume: VolumeState?,
+    connected: Boolean,
+    onVolume: (Int) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val max = volume?.max ?: 100
+    var slider by remember(volume?.max) {
+        mutableFloatStateOf(volume?.level?.toFloat() ?: 0f)
+    }
+    var dragging by remember { mutableStateOf(false) }
+    // Nivel pedido a la TV que todavía no ha confirmado. Mientras exista, el
+    // deslizador conserva el valor optimista en vez de volver al nivel viejo.
+    var pending by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(volume, dragging, pending) {
+        if (dragging) return@LaunchedEffect
+        val target = pending
+        if (target != null) {
+            // La TV ya está en el nivel pedido: se deja de esperar.
+            if (volume != null && volume.level == target) pending = null
+            return@LaunchedEffect
+        }
+        if (volume != null) slider = volume.level.toFloat()
+    }
+
+    // Respaldo: si la TV no confirma (o recorta el valor), se vuelve al nivel real.
+    LaunchedEffect(pending) {
+        val target = pending ?: return@LaunchedEffect
+        delay(VOLUME_CONFIRM_TIMEOUT_MS)
+        if (pending == target) {
+            pending = null
+            volume?.let { slider = it.level.toFloat() }
+        }
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "VOLUMEN",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = if (connected && volume != null) "${slider.roundToInt()}" else "—",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            Slider(
+                value = slider,
+                onValueChange = {
+                    dragging = true
+                    slider = it
+                },
+                onValueChangeFinished = {
+                    dragging = false
+                    val target = slider.roundToInt()
+                    pending = target
+                    onVolume(target)
+                },
+                valueRange = 0f..max.toFloat(),
+                enabled = connected && volume != null,
+            )
+
+            if (connected && volume == null) {
+                TextButton(onClick = onRefresh) { Text("Leer volumen de la TV", fontSize = 12.sp) }
+            } else if (!connected) {
+                Text(
+                    "Conecta la TV para leer y cambiar el volumen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun DPad(onHold: (String) -> Unit, onKey: (String) -> Unit) {
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
@@ -403,3 +471,9 @@ private fun KeyButton(
         )
     }
 }
+
+/**
+ * Tiempo que el deslizador espera la confirmación de la TV antes de volver al
+ * nivel real. Un salto grande tarda ~2 s por cada 10 pasos (`input keyevent`).
+ */
+private const val VOLUME_CONFIRM_TIMEOUT_MS = 8_000L

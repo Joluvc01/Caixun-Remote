@@ -166,28 +166,34 @@ class TvConnection(
             ?.lowercase()
     }
 
-    /** Apps con actividad de lanzador instaladas en la TV. */
-    suspend fun detectApps(): List<TvApp> {
-        val queries = listOf(
-            "cmd package query-activities -a android.intent.action.MAIN " +
-                "-c android.intent.category.LEANBACK_LAUNCHER",
-            "cmd package query-activities -a android.intent.action.MAIN " +
-                "-c android.intent.category.LAUNCHER",
-        )
-        val packages = linkedSetOf<String>()
-        queries.forEach { command ->
-            runCatching { executeText(command, 12_000) }
-                .getOrNull()
-                ?.let(ActivityQuery::parsePackages)
-                ?.forEach { packages += it }
-        }
-        if (packages.isEmpty()) return emptyList()
+    /** Volumen actual del stream de música (`STREAM_MUSIC`). */
+    suspend fun readVolume(): VolumeState? {
+        val output = runCatching {
+            executeText("cmd media_session volume --stream 3 --get 2>/dev/null", 8_000)
+        }.getOrDefault("")
+        return VolumeReader.parse(output)
+    }
 
-        return packages.asSequence()
-            .filterNot(TvApps::isIgnored)
-            .map { TvApp(it, TvApps.label(it)) }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
-            .toList()
+    /**
+     * Lleva el volumen de música a [level].
+     *
+     * El shell de la TV no puede fijarlo de golpe: `cmd media_session volume
+     * --set` acaba en un `SecurityException` (falta `AUDIO_MEDIA_VOLUME`), y
+     * escribir `settings put system volume_music_speaker` no cambia el audio
+     * real. Por eso se envían las pulsaciones de volumen que faltan en un solo
+     * comando (`input keyevent` acepta varias teclas).
+     */
+    suspend fun setVolume(level: Int): VolumeState? {
+        val current = readVolume() ?: return null
+        val target = level.coerceIn(0, current.max)
+        val delta = target - current.level
+        if (delta != 0) {
+            val key = if (delta > 0) "KEYCODE_VOLUME_UP" else "KEYCODE_VOLUME_DOWN"
+            val steps = minOf(kotlin.math.abs(delta), MAX_VOLUME_STEPS)
+            val keys = List(steps) { key }.joinToString(" ")
+            execute("input keyevent $keys", 30_000)
+        }
+        return readVolume() ?: VolumeState(target, current.max)
     }
 
     /** Apps de la TV que pueden abrir un vídeo/audio por intent. */
@@ -349,3 +355,6 @@ class TvConnection(
     private fun msg(e: Throwable): String =
         e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 }
+
+/** Tope de pulsaciones por ajuste: ningún mando sano necesita más. */
+private const val MAX_VOLUME_STEPS = 100

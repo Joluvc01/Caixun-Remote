@@ -214,10 +214,11 @@ de `shell:` no altera los bytes.
 | Atrás / Inicio / Apps | `KEYCODE_BACK` / `KEYCODE_HOME` / `KEYCODE_APP_SWITCH` |
 | Entradas / TV | `KEYCODE_TV_INPUT` / `KEYCODE_TV` |
 | Volumen / Mute | `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` / `KEYCODE_VOLUME_MUTE` |
+| Leer volumen | `cmd media_session volume --stream 3 --get` → `volume is 18 in range [0..100]` |
+| Ajustar volumen | `input keyevent` repetido N veces (`cmd … --set` da `SecurityException`) |
 | Reproducción | `KEYCODE_MEDIA_PREVIOUS`, `REWIND`, `PLAY_PAUSE`, `FAST_FORWARD`, `NEXT` |
 | Encender | `KEYCODE_WAKEUP` (o Wake-on-LAN si no hay conexión) |
 | Apagar | `KEYCODE_SLEEP` (por defecto) o `KEYCODE_POWER` |
-| Lanzar app | `monkey -p <pkg> -c android.intent.category.LEANBACK_LAUNCHER 1` |
 | Texto | `input text <texto escapado>` |
 | Captura | `screencap -p` |
 | MAC de la TV | `ip link` (respaldo: `cat /sys/class/net/…/address`) |

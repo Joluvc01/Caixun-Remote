@@ -44,7 +44,7 @@ fun AppRoot(vm: MainViewModel) {
     val conn by vm.connState.collectAsStateWithLifecycle()
     val items by vm.mediaItems.collectAsStateWithLifecycle()
     val players by vm.players.collectAsStateWithLifecycle()
-    val apps by vm.apps.collectAsStateWithLifecycle()
+    val volume by vm.volume.collectAsStateWithLifecycle()
     val macros by vm.macros.collectAsStateWithLifecycle()
     val discovered by vm.discovered.collectAsStateWithLifecycle()
     val playback by vm.playback.collectAsStateWithLifecycle()
@@ -126,17 +126,17 @@ fun AppRoot(vm: MainViewModel) {
                 0 -> RemoteScreen(
                     settings = settings,
                     conn = conn,
-                    apps = apps,
+                    volume = volume,
                     macros = macros,
                     onSaveConnection = vm::saveConnection,
                     onKey = vm::sendKey,
                     onHold = vm::holdKey,
-                    onLaunch = vm::launchApp,
+                    onVolume = vm::setVolume,
+                    onRefreshVolume = vm::refreshVolume,
                     onText = vm::sendText,
                     onPowerOn = vm::powerOn,
                     onPowerOff = vm::powerOff,
                     onScreenshot = vm::screenshot,
-                    onDetectApps = vm::detectApps,
                     onRunMacro = vm::runMacro,
                 )
                 1 -> MediaScreen(

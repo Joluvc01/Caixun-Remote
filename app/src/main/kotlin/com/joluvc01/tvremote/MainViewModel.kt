@@ -8,10 +8,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.joluvc01.tvremote.adb.ConnState
 import com.joluvc01.tvremote.adb.SoundProfile
-import com.joluvc01.tvremote.adb.TvApp
-import com.joluvc01.tvremote.adb.TvApps
 import com.joluvc01.tvremote.adb.TvDiscovery
 import com.joluvc01.tvremote.adb.TvPlayer
+import com.joluvc01.tvremote.adb.VolumeState
 import com.joluvc01.tvremote.media.MediaItem
 import com.joluvc01.tvremote.util.Net
 import com.joluvc01.tvremote.util.Shell
@@ -49,9 +48,9 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     private val _players = MutableStateFlow<List<TvPlayer>>(emptyList())
     val players: StateFlow<List<TvPlayer>> = _players.asStateFlow()
 
-    /** Apps del lanzador de la TV; la lista de respaldo se usa hasta detectarlas. */
-    private val _apps = MutableStateFlow(TvApps.fallback)
-    val apps: StateFlow<List<TvApp>> = _apps.asStateFlow()
+    /** Volumen de la TV; `null` mientras no se conozca (sin conexión). */
+    private val _volume = MutableStateFlow<VolumeState?>(null)
+    val volume: StateFlow<VolumeState?> = _volume.asStateFlow()
 
     private val _discovered = MutableStateFlow<List<String>>(emptyList())
     val discovered: StateFlow<List<String>> = _discovered.asStateFlow()
@@ -81,9 +80,9 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             if (!s.autoConnect) return@launch
             runCatching {
                 container.connection.ensureConnected(s.host, s.port, 120_000, quiet = true)
-                detectAppsQuietly()
                 detectPlayersQuietly()
                 learnMacQuietly()
+                refreshVolumeQuietly()
             }
         }
     }
@@ -100,9 +99,9 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             if (targetHost != s.host || targetPort != s.port) {
                 container.settings.update { it.copy(host = targetHost, port = targetPort) }
             }
-            detectAppsQuietly()
             detectPlayersQuietly()
             learnMacQuietly()
+            refreshVolumeQuietly()
             message("Conectado a $targetHost:$targetPort")
         }
     }
@@ -110,6 +109,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     fun disconnect() {
         viewModelScope.launch {
             runCatching { container.connection.disconnect() }
+            _volume.value = null
             message("Desconectado")
         }
     }
@@ -164,6 +164,8 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         viewModelScope.launch {
             runCatching { container.connection.execute("input keyevent $code", 6_000) }
                 .onFailure { message(it) }
+            // Los botones de volumen también mueven el deslizador.
+            if (code.startsWith("KEYCODE_VOLUME_")) refreshVolumeQuietly()
         }
     }
 
@@ -183,35 +185,32 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         }
     }
 
-    fun launchApp(pkg: String) {
+    fun refreshVolume() {
         viewModelScope.launch {
-            runCatching {
-                var output = container.connection.executeText(
-                    "monkey -p $pkg -c android.intent.category.LEANBACK_LAUNCHER 1",
-                    10_000,
-                )
-                if (monkeyFailed(output)) {
-                    // Algunas apps de TV solo declaran el lanzador normal.
-                    output = container.connection.executeText(
-                        "monkey -p $pkg -c android.intent.category.LAUNCHER 1",
-                        10_000,
-                    )
-                }
-                if (monkeyFailed(output)) {
-                    throw IOException("La app no está instalada en la TV: $pkg")
-                }
-            }.onFailure { message(it) }
+            if (!container.connection.isConnected()) {
+                message("Conecta la TV para leer el volumen")
+                return@launch
+            }
+            refreshVolumeQuietly()
+            if (_volume.value == null) message("No pude leer el volumen de la TV")
         }
     }
 
-    fun detectApps() {
-        launchBusy {
-            _apps.value = container.connection.detectApps()
-            if (_apps.value.isEmpty()) {
-                message("No pude leer las apps de la TV")
-            } else {
-                message("${_apps.value.size} apps encontradas en la TV")
-            }
+    /**
+     * Ajusta el volumen de la TV. La UI ya movió el deslizador; aquí se manda a
+     * la TV la diferencia respecto al nivel actual.
+     */
+    fun setVolume(level: Int) {
+        viewModelScope.launch {
+            runCatching { container.connection.setVolume(level) }
+                .onSuccess { state ->
+                    if (state == null) {
+                        message("No pude cambiar el volumen de la TV")
+                    } else {
+                        _volume.value = state
+                    }
+                }
+                .onFailure { message(it) }
         }
     }
 
@@ -507,10 +506,10 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             ?: throw IOException("SmartTube no está instalado en la TV")
     }
 
-    private suspend fun detectAppsQuietly() {
+    private suspend fun refreshVolumeQuietly() {
         if (!container.connection.isConnected()) return
-        val detected = runCatching { container.connection.detectApps() }.getOrNull() ?: return
-        if (detected.isNotEmpty()) _apps.value = detected
+        runCatching { container.connection.readVolume() }
+            .onSuccess { _volume.value = it }
     }
 
     private suspend fun detectPlayersQuietly() {
@@ -563,10 +562,6 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     private fun message(error: Throwable) {
         message(error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName)
     }
-
-    private fun monkeyFailed(output: String): Boolean =
-        output.contains("No activities found", ignoreCase = true) ||
-            output.contains("monkey aborted", ignoreCase = true)
 
     private fun screenshotName(): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())

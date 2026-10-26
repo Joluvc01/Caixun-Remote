@@ -9,17 +9,17 @@ protocolo está implementado a mano en Kotlin.
 
 - Paquete: `com.joluvc01.tvremote`
 - Nombre en el móvil: **Caixun Remote**
-- Versión: 2.2 (versionCode 4), minSdk 26, targetSdk 34
-- APK listo para instalar: `dist/caixun-remote-2.2.apk`
+- Versión: 2.3 (versionCode 5), minSdk 26, targetSdk 34
+- APK listo para instalar: `dist/caixun-remote-2.3.apk`
 - Interfaz: **Mando · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
 
-> **Novedades 2.2:** sin copias de seguridad de la clave ADB, reintentos solo
-> cuando se cae el socket, apps del lanzador detectadas en la TV, descubrimiento
-> por barrido de la subred, perfiles de sonido, macros editables, capturas que
-> se pueden guardar o compartir y exportación del registro. También se soportan
-> `ACTION_SEND_MULTIPLE` y `ACTION_VIEW` para enlaces de YouTube.
+> **Novedades 2.3:** deslizador de volumen con el nivel real de la TV y sin la
+> lista de apps del lanzador en la pestaña **Mando** (se quitó por completo: ya
+> no se consultan ni se lanzan apps desde el mando). El resto sigue igual que en
+> la 2.2: sonido, macros, capturas, descubrimiento por subred y enlaces de
+> YouTube en SmartTube.
 >
-> Actualiza sobre la v1.0 sin desinstalar: se mantienen el mismo paquete y la
+> Actualiza sobre la 2.2 sin desinstalar: se mantienen el mismo paquete y la
 > misma clave de firma.
 
 > **Probado en la TV real (24/10/2026):** handshake en 192–313 ms, `echo`, modelo
@@ -31,8 +31,10 @@ protocolo está implementado a mano en Kotlin.
 > `network_wow=1`, así que Wake-on-LAN queda como respaldo si algún día se apaga
 > del todo. Compartir un enlace de YouTube abre SmartTube en
 > `PlaybackActivity`, tanto si estaba cerrado como si reproducía otro vídeo.
-> En la 2.2 se verificaron además las consultas de apps del lanzador y el
-> barrido de la subred (`192.168.1.0/24` → `192.168.1.17:5555` en ~1,1 s).
+> En la 2.2 se verificó el barrido de la subred
+> (`192.168.1.0/24` → `192.168.1.17:5555` en ~1,1 s). En la 2.3 se comprobó
+> que el shell no puede fijar el volumen de golpe (`AUDIO_MEDIA_VOLUME` denegado)
+> y que `input keyevent` con varias teclas sí mueve el nivel real.
 
 ---
 
@@ -58,12 +60,12 @@ indica; también se puede instalar VLC en la TV.
 
 ### Opción A — desde el APK
 
-1. Copia `dist/caixun-remote-2.2.apk` al móvil (cable, nube o servidor local).
+1. Copia `dist/caixun-remote-2.3.apk` al móvil (cable, nube o servidor local).
    Por ejemplo, desde el portátil:
    ```bash
    cd ~/Projects/tv_remote_adb/dist
    python3 -m http.server 8000 --bind 0.0.0.0
-   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.2.apk
+   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.3.apk
    ```
 2. Abre el APK y permite «instalar apps de origen desconocido» cuando lo pida.
 3. Abre **Caixun Remote**.
@@ -87,7 +89,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 67 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
+./gradlew testDebugUnitTest      # 73 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -137,6 +139,7 @@ móvil.
 | Navegación | Entradas | `KEYCODE_TV_INPUT` |
 | Volumen | Vol + / Vol − | `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` |
 | Volumen | Silencio | `KEYCODE_VOLUME_MUTE` |
+| Volumen | deslizador | lee el nivel con `cmd media_session volume --stream 3 --get` y envía las pulsaciones que faltan |
 | Navegación | TV | `KEYCODE_TV` |
 | Multimedia | ⏮ ⏪ ⏯ ⏩ ⏭ | `KEYCODE_MEDIA_PREVIOUS`, `REWIND`, `PLAY_PAUSE`, `FAST_FORWARD`, `NEXT` |
 | Energía | Encender | `KEYCODE_WAKEUP` o Wake-on-LAN (ver §7) |
@@ -145,33 +148,36 @@ móvil.
 | Macros | botones de macro | secuencia de comandos ADB definida por el usuario |
 | Texto | campo + Enviar | `input text …` (limpia el campo al enviar) |
 
-Mantener pulsada la cruceta o el volumen repite la tecla. Esa repetición usa
+Mantener pulsada la cruceta repite la tecla. Esa repetición usa
 un envío «sin reconexión»: si la TV se ha caído, deja de enviar en lugar de
 encadenar handshakes.
 
-### Accesos rápidos
+### Deslizador de volumen
 
-La lista de apps **se detecta en la TV** al conectar (y con el botón
-**Actualizar**). Se consultan las actividades de lanzador:
-
-```
-cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER
-cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
-```
-
-Los nombres conocidos (SmartTube, Netflix, VLC, Kodi…) se traducen; para el resto
-se usa el último tramo del paquete. Se ocultan las apps de sistema de MediaTek,
-MStar, el lanzador y los ajustes. Mientras no hay conexión se muestra una lista
-de respaldo con las apps habituales.
-
-El lanzamiento prueba primero:
+La tarjeta **VOLUMEN** muestra el nivel real de la TV y lo cambia al soltar el
+deslizador. Para leerlo se usa:
 
 ```
-monkey -p <paquete> -c android.intent.category.LEANBACK_LAUNCHER 1
+cmd media_session volume --stream 3 --get
 ```
 
-y, si la app no declara esa categoría, repite con
-`android.intent.category.LAUNCHER`. Si no está instalada, se muestra un aviso.
+La TV responde `volume is 18 in range [0..100]`. Fijarlo de golpe **no** es
+posible sin root: `cmd media_session volume --stream 3 --set 40` lanza
+`SecurityException: … not allowed to perform AUDIO_MEDIA_VOLUME`, y
+`settings put system volume_music_speaker` cambia el ajuste pero no el audio.
+
+Por eso la app calcula la diferencia y manda las pulsaciones necesarias en un
+solo comando, que `input` acepta con varias teclas:
+
+```
+input keyevent KEYCODE_VOLUME_UP KEYCODE_VOLUME_UP …
+```
+
+Después vuelve a leer el nivel para corregir cualquier desvío (la TV puede
+recortar en los extremos). Mientras llega esa confirmación, el deslizador
+conserva el nivel pedido en vez de retroceder; si la TV no responde en unos
+segundos, vuelve al nivel real. Los botones **Vol +**, **Vol −** y **Silencio**
+siguen funcionando y refrescan el deslizador.
 
 ### Texto
 
@@ -411,7 +417,8 @@ crea un `.txt` con el histórico. Antes de registrar, `LogRedactor` sustituye:
 | La búsqueda tarda o encuentra varias IP | La subred /24 incluye otros equipos con el puerto 5555 abierto | Probar cada resultado; el puerto se puede cambiar en **Ajustes → Conexión** |
 | El perfil de sonido no cambia nada | El firmware de la TV ignora esos ajustes globales o los reaplica al cambiar de entrada | Comprobar el sonido en los ajustes de la TV; probar **Original** para volver a fábrica; usar una macro con los `settings put` que sí acepte el firmware |
 | El perfil de sonido se pierde tras reiniciar la TV | Algunos firmwares no persisten `settings put global` | Volver a aplicar el perfil al arrancar o crear una macro y ejecutarla |
-| La lista de apps aparece incompleta | La TV no declara esas apps como lanzadores o el paquete está en la lista de ocultos | Pulsar **Actualizar** en **Mando**; revisar `TvApps.IGNORED_PREFIXES` |
+| El deslizador de volumen no se mueve | Sin conexión, o la TV no informa del nivel | Conectar la TV; pulsar **Leer volumen de la TV**; comprobar `cmd media_session volume --stream 3 --get` por ADB |
+| El deslizador tarda al cambiar de nivel | Se envían tantas pulsaciones como pasos (la TV no deja fijarlo de golpe) | Soltar el deslizador cerca del nivel actual o usar **Vol +** / **Vol −** |
 | El enlace compartido no abre SmartTube | SmartTube no está instalado o el texto no contenía una URL de YouTube | Instalar SmartTube en la TV; compartir el enlace (no solo el título) |
 | No se puede guardar o compartir la captura | El selector del sistema no devolvió un destino o falta la app de destino | Repetir la captura; para compartir, comprobar que hay al menos una app que reciba `image/png` |
 
@@ -462,7 +469,7 @@ tv_remote_adb/
 │       │   │   │   ├── AdbClient.kt        # protocolo ADB (handshake, auth, streams)
 │       │   │   │   ├── TvConnection.kt     # comandos, reintentos, health check, apps y reproductores
 │       │   │   │   ├── TvDiscovery.kt      # barrido de la subred /24 buscando el puerto ADB
-│       │   │   │   ├── TvApp.kt            # modelo de app y etiquetas conocidas
+│       │   │   │   ├── TvVolume.kt         # nivel de volumen y parser de media_session
 │       │   │   │   ├── SoundProfile.kt     # perfiles Estable/Cine/Original
 │       │   │   │   ├── TvPower.kt          # encender/apagar (WoL + keyevents)
 │       │   │   │   └── WakeOnLan.kt        # magic packet
@@ -481,10 +488,10 @@ tv_remote_adb/
 │       │   │   ├── SettingsStore.kt
 │       │   │   └── TvRemoteApp.kt
 │       │   └── res/                        # tema, icono, reglas de backup y file_paths
-│       └── test/kotlin/…                   # 67 tests JVM
+│       └── test/kotlin/…                   # 73 tests JVM
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 ├── gradle/wrapper/                    # Gradle 8.9
-├── dist/caixun-remote-2.2.apk         # APK listo para instalar
+├── dist/caixun-remote-2.3.apk         # APK listo para instalar
 ├── docs/PROTOCOLO-ADB.md              # detalle del protocolo, AUTH y streaming
 ├── test/                              # herramientas de diagnóstico usadas
 └── README.md
@@ -498,7 +505,7 @@ tv_remote_adb/
 - **`TvConnection.kt`**: un mutex serializa todo. Si el socket se ha caído antes
   de ejecutar, reconecta y reintenta una vez; un timeout no se repite. `fire()`
   no reconecta (repetición al mantener). Hace un `echo` de salud cada 15 s, lee
-  la MAC y detecta apps del lanzador y reproductores.
+  la MAC, detecta reproductores y lee/ajusta el volumen.
 - **`TvDiscovery.kt`**: barrido concurrente de la subred /24 con `Socket.connect`
   al puerto ADB (48 conexiones a la vez, 180 ms por host).
 - **`SoundProfile.kt`**: comandos `settings put global` para Estable, Cine y
@@ -517,7 +524,7 @@ tv_remote_adb/
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 67 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 73 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
@@ -593,10 +600,8 @@ multimedia) está en [`docs/PROTOCOLO-ADB.md`](docs/PROTOCOLO-ADB.md).
 
 ## 14. Cambios habituales
 
-- **Añadir una etiqueta legible para una app**: en `TvApps.KNOWN_LABELS`
-  (`adb/TvApp.kt`). La lista de apps se detecta sola; no hay que tocar la UI.
-- **Ocultar una app del lanzador**: en `TvApps.IGNORED` o
-  `TvApps.IGNORED_PREFIXES`.
+- **Cambiar cómo se lee el volumen**: en `adb/TvVolume.kt` (formato de
+  `cmd media_session volume --get`).
 - **Añadir o cambiar un perfil de sonido**: en `adb/SoundProfile.kt`.
 - **Cambiar las macros de ejemplo**: en `MacroStore.DEFAULTS`.
 - **Cambiar la IP o el puerto por defecto**: en `SettingsStore.kt`
