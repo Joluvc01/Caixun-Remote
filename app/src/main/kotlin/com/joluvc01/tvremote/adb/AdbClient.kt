@@ -11,6 +11,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -20,6 +21,7 @@ import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
@@ -202,17 +204,17 @@ class AdbClient(
         }
     }
 
-    /** Formato ADB: [u32 len clave][clave X.509 DER][u32 len comment][comment + NUL]. */
-    private fun pubkeyBlob(): ByteArray {
-        val pub = keyPair.public.encoded // SubjectPublicKeyInfo DER
-        val comment = "caixun-remote@android\u0000".toByteArray(StandardCharsets.US_ASCII)
-        val out = ByteArrayOutputStream()
-        writeLeInt(out, pub.size)
-        out.write(pub)
-        writeLeInt(out, comment.size)
-        out.write(comment)
-        return out.toByteArray()
-    }
+    /**
+     * Clave pública con el formato que espera adbd: el texto base64 de la
+     * estructura `RSAPublicKey` (no el DER X.509), un comentario y el NUL final.
+     *
+     * Es importante enviar base64: adbd entrega este texto al framework tal
+     * cual y la TV lo escribe en `adb_keys`. Con el DER binario anterior la TV
+     * guardaba bytes que no puede volver a leer («Invalid base64 key») y por
+     * eso pedía autorización en cada conexión aunque se marcara «Permitir
+     * siempre».
+     */
+    private fun pubkeyBlob(): ByteArray = adbPublicKeyPayload(keyPair)
 
     // --------------------------------------------------------------- protocolo
 
@@ -287,14 +289,14 @@ class AdbClient(
         private const val CMD_CLSE = 0x45534c43
         private const val CMD_WRTE = 0x45545257
 
-        private val EMPTY = ByteArray(0)
+        /** Comentario estable: la TV compara la línea completa de adb_keys. */
+        private const val KEY_COMMENT = "caixun-remote@android"
 
-        private fun writeLeInt(out: OutputStream, value: Int) {
-            out.write(value and 0xff)
-            out.write((value shr 8) and 0xff)
-            out.write((value shr 16) and 0xff)
-            out.write((value shr 24) and 0xff)
-        }
+        private const val ADB_KEY_BYTES = 256
+        private const val ADB_KEY_WORDS = ADB_KEY_BYTES / 4
+        private val TWO_POW_32: BigInteger = BigInteger.ONE.shiftLeft(32)
+
+        private val EMPTY = ByteArray(0)
 
         /** Los comandos ADB son 4 ASCII en little-endian. */
         private fun printable(c: Int): String = String(
@@ -331,11 +333,65 @@ class AdbClient(
             return kp
         }
 
-        /** Huella corta (8 bytes SHA-256) para mostrarla en pantalla. */
+        /**
+         * Clave pública en base64 con el formato de adb (estructura
+         * `RSAPublicKey`): [u32 palabras][u32 n0inv][n LE][rr LE][u32 e].
+         *
+         * `n0inv` es -1/n[0] mod 2^32 y `rr` es R² mod n con R = 2^2048.
+         */
+        @JvmStatic
+        fun adbPublicKeyBase64(kp: KeyPair): String {
+            val rsa = kp.public as? RSAPublicKey
+                ?: throw IllegalArgumentException("la clave pública no es RSA")
+            val n = rsa.modulus
+            val nLe = littleEndian(n, ADB_KEY_BYTES)
+            val n0 = (0 until 4).fold(0L) { acc, i ->
+                acc or ((nLe[i].toLong() and 0xffL) shl (8 * i))
+            }
+            val n0inv = BigInteger.valueOf(n0).modInverse(TWO_POW_32).negate().mod(TWO_POW_32)
+
+            val struct = ByteArray(4 + 4 + ADB_KEY_BYTES + ADB_KEY_BYTES + 4)
+            val bb = ByteBuffer.wrap(struct).order(ByteOrder.LITTLE_ENDIAN)
+            bb.putInt(ADB_KEY_WORDS)
+            bb.putInt(n0inv.toInt())
+            bb.put(nLe)
+            bb.put(littleEndian(BigInteger.ONE.shiftLeft(8 * ADB_KEY_BYTES * 2).mod(n), ADB_KEY_BYTES))
+            bb.putInt(rsa.publicExponent.toInt())
+            return Base64.getEncoder().encodeToString(struct)
+        }
+
+        /**
+         * Payload de `AUTH RSAPUBLICKEY`: base64 + comentario + NUL. El adbd
+         * guarda esta misma línea en `adb_keys` cuando se marca «Permitir
+         * siempre».
+         */
+        @JvmStatic
+        fun adbPublicKeyPayload(kp: KeyPair): ByteArray =
+            (adbPublicKeyBase64(kp) + " " + KEY_COMMENT + "\u0000")
+                .toByteArray(StandardCharsets.US_ASCII)
+
+        /** Entero positivo a [size] bytes en little-endian (rellena con ceros). */
+        private fun littleEndian(value: BigInteger, size: Int): ByteArray {
+            val be = value.toByteArray()
+            val out = ByteArray(size)
+            var i = 0
+            while (i < size && i < be.size) {
+                out[i] = be[be.size - 1 - i]
+                i++
+            }
+            return out
+        }
+
+        /**
+         * Huella MD5 de la clave, en el mismo formato que muestra la TV en su
+         * diálogo (MD5 del blob base64 decodificado, en mayúsculas y con dos
+         * puntos). Así se pueden comparar de un vistazo.
+         */
         @JvmStatic
         fun fingerprint(kp: KeyPair): String = try {
-            val digest = MessageDigest.getInstance("SHA-256").digest(kp.public.encoded)
-            digest.take(8).joinToString("") { "%02X".format(it.toInt() and 0xff) }
+            val raw = Base64.getDecoder().decode(adbPublicKeyBase64(kp))
+            MessageDigest.getInstance("MD5").digest(raw)
+                .joinToString(":") { "%02X".format(it.toInt() and 0xff) }
         } catch (_: Exception) {
             "?"
         }

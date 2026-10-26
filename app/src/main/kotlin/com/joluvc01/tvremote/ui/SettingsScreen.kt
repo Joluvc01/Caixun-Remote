@@ -209,7 +209,7 @@ fun SettingsScreen(
 
             if (fingerprint.isNotBlank()) {
                 Text(
-                    "Huella de la clave: $fingerprint",
+                    "Huella de la clave (igual que en la TV): $fingerprint",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -217,8 +217,8 @@ fun SettingsScreen(
             }
 
             Text(
-                "Si la TV vuelve a pedir permiso al reconectar, marca «Permitir siempre» " +
-                    "en su diálogo. La huella de arriba debe ser siempre la misma.",
+                "Si la TV vuelve a pedir permiso, marca «Permitir siempre» en su " +
+                    "diálogo y comprueba que la huella coincide con esta.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

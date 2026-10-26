@@ -9,18 +9,24 @@ protocolo está implementado a mano en Kotlin.
 
 - Paquete: `com.joluvc01.tvremote`
 - Nombre en el móvil: **Caixun Remote**
-- Versión: 2.5 (versionCode 7), minSdk 26, targetSdk 34
-- APK listo para instalar: `dist/caixun-remote-2.5.apk`
+- Versión: 2.6 (versionCode 8), minSdk 26, targetSdk 34
+- APK listo para instalar: `dist/caixun-remote-2.6.apk`
 - Interfaz: **Mando · Puntero · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
 
+> **Novedades 2.6:** corregido el **formato de la clave pública ADB**. La app
+> enviaba el DER X.509 binario; la TV lo aceptaba para la sesión actual pero
+> guardaba bytes inválidos en su `adb_keys` (de ahí el `Invalid base64 key` del
+> log). Por eso volvía a pedir la clave RSA en cada conexión aunque se marcara
+> «Permitir siempre». Ahora envía la estructura `RSAPublicKey` en base64, que es
+> la que adbd guarda y vuelve a leer. La huella de Ajustes usa el mismo MD5 que
+> muestra el diálogo de la TV.
+>
 > **Novedades 2.5:** la conexión ADB ya no se pierde al bloquear el móvil. Un
 > servicio en primer plano mantiene la sesión, la app **reconecta sola** si la
 > TV se reinicia o cambia de red y ofrece permitir la conexión en segundo plano
-> (exclusión del ahorro de energía). Además, al autorizar la clave la app avisa
-> de que hay que marcar **«Permitir siempre»**: si no se marca, la TV vuelve a
-> pedir permiso en cada reconexión. Incluye el touchpad y el volumen de la 2.4.
+> (exclusión del ahorro de energía). Incluye el touchpad y el volumen de la 2.4.
 >
-> Actualiza sobre la 2.4 sin desinstalar: se mantienen el mismo paquete y la
+> Actualiza sobre la 2.5 sin desinstalar: se mantienen el mismo paquete y la
 > misma clave de firma.
 
 > **Probado en la TV real (24–26/10/2026):** handshake en 192–313 ms, `echo`, modelo
@@ -41,9 +47,11 @@ protocolo está implementado a mano en Kotlin.
 > usa toques absolutos o gestos de foco, nunca un cursor; también se probaron en
 > el explorador de archivos el toque, el `swipe` de 250 ms y la pulsación larga
 > de 900 ms. En la 2.5 la conexión con el móvil bloqueado se resuelve con un
-> servicio en primer plano y reconexión automática; la clave del portátil
-> sobrevivió al standby de la TV, lo que confirma que el problema del re-registro
-> está en la autorización de una sola sesión (casilla «Permitir siempre»).
+> servicio en primer plano y reconexión automática. En la 2.6 se comprobó en el
+> log de la TV (`adbd_auth: Invalid base64 key &`) que la clave del móvil se
+> guardaba corrupta porque se enviaba el DER X.509 en vez del formato
+> `RSAPublicKey` en base64; la clave del portátil, que usa el formato correcto,
+> sí sobrevivía a los reinicios de la TV.
 
 ---
 
@@ -69,12 +77,12 @@ indica; también se puede instalar VLC en la TV.
 
 ### Opción A — desde el APK
 
-1. Copia `dist/caixun-remote-2.5.apk` al móvil (cable, nube o servidor local).
+1. Copia `dist/caixun-remote-2.6.apk` al móvil (cable, nube o servidor local).
    Por ejemplo, desde el portátil:
    ```bash
    cd ~/Projects/tv_remote_adb/dist
    python3 -m http.server 8000 --bind 0.0.0.0
-   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.5.apk
+   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.6.apk
    ```
 2. Abre el APK y permite «instalar apps de origen desconocido» cuando lo pida.
 3. Abre **Caixun Remote**.
@@ -98,7 +106,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 86 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
+./gradlew testDebugUnitTest      # 89 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -243,11 +251,18 @@ Para máxima fiabilidad, **Ajustes → Permitir conexión en segundo plano** abr
 diálogo de Android para excluir la app del ahorro de energía (sin eso, en reposo
 el sistema puede cortar la red aunque el servicio siga vivo).
 
-> Si la TV vuelve a pedir autorización en cada reconexión, es que no se marcó
-> **«Permitir siempre»** en su diálogo. Con esa casilla marcada la clave queda en
-> el `adb_keys` de la TV y no se vuelve a preguntar. La app muestra un aviso
-> mientras espera la autorización y la huella de la clave en Ajustes (debe ser
-> siempre la misma).
+> **Autorización que se repite:** hasta la 2.5 la app enviaba la clave pública
+> en formato DER binario. La TV la aceptaba para esa sesión, pero guardaba bytes
+> inválidos en `adb_keys` y en la siguiente conexión no podía leerla. La 2.6
+> envía el formato `RSAPublicKey` en base64, que es el que adbd guarda. Tras
+> actualizar, la **primera** conexión puede pedir permiso otra vez: marca
+> **«Permitir siempre»** y pulsa Permitir. A partir de ahí la clave sobrevive a
+> los reinicios. La huella de Ajustes es el mismo MD5 que muestra la TV, así que
+> se pueden comparar letra a letra.
+>
+> Android TV también puede caducar la autorización si pasan **7 días sin
+> conectar** (`adb_allowed_connection_time`). En ese caso vuelve a preguntar una
+> vez; no es un fallo de la app.
 
 ---
 
@@ -476,7 +491,7 @@ crea un `.txt` con el histórico. Antes de registrar, `LogRedactor` sustituye:
 | El touchpad está bloqueado y pone «No sé el tamaño» | No se ha leído `wm size` | Pulsar el botón de refrescar o **Leer pantalla**; comprobar que la TV responde a `wm size` |
 | El toque cae desviado | La TV cambió de resolución o de zoom | Refrescar el tamaño de pantalla y volver a probar |
 | Al bloquear el móvil se pierde la conexión | Android suspende la app o duerme la radio Wi-Fi | Activar «Mantener la conexión al bloquear» y «Permitir conexión en segundo plano»; la app reconecta sola (≤2 min en reposo, al instante con el siguiente comando) |
-| La TV pide autorización en cada conexión | La clave solo se autorizó para esa sesión (sin «Permitir siempre») | Marcar **«Permitir siempre»** en el diálogo de la TV y pulsar Permitir; la huella de Ajustes debe seguir siendo la misma |
+| La TV pide autorización en cada conexión | La clave se guardó corrupta en `adb_keys` (versiones ≤2.5 enviaban DER, no base64) o no se marcó «Permitir siempre» | Actualizar a la 2.6, autorizar una vez con **«Permitir siempre»** y comparar la huella de Ajustes con la del diálogo; si sigue, **Ajustes de desarrollador → Revocar autorizaciones USB** y volver a autorizar portátil y móvil |
 | Aparece una notificación «Caixun Remote» | Servicio en primer plano que mantiene la sesión | Es normal; desaparece al desconectar o al desactivar «Mantener la conexión al bloquear» |
 | «No pude encender la TV» | Falta la MAC o la TV no admite WoL | Leer la MAC; activar WoL en la TV; probar el modo **Power** |
 | La TV no abre el archivo | No hay reproductor compatible o el intent falla | Elegir VLC en el desplegable o instalar VLC en la TV |
@@ -497,9 +512,10 @@ El estado de la conexión se ve en la barra superior y en **Ajustes**
 Diagnóstico** hay un registro de los últimos comandos y un botón **Probar
 comando** (`getprop ro.product.model`).
 
-La app guarda una huella corta (8 bytes SHA-256) de su clave pública para que
-puedas compararla con la que muestra la TV. **Borrar clave ADB** elimina la
-clave del móvil y fuerza a la TV a pedir autorización otra vez.
+La app muestra la huella **MD5** de su clave pública con el mismo formato que el
+diálogo de la TV (por ejemplo `AB:CD:…`), para poder compararlas. **Borrar clave
+ADB** elimina la clave del móvil y fuerza a la TV a pedir autorización otra vez;
+tras borrarla hay que marcar «Permitir siempre» en la nueva autorización.
 
 ---
 
@@ -561,10 +577,10 @@ tv_remote_adb/
 │       │   │   ├── SettingsStore.kt
 │       │   │   └── TvRemoteApp.kt
 │       │   └── res/                        # tema, icono, reglas de backup y file_paths
-│       └── test/kotlin/…                   # 86 tests JVM
+│       └── test/kotlin/…                   # 89 tests JVM
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 ├── gradle/wrapper/                    # Gradle 8.9
-├── dist/caixun-remote-2.5.apk         # APK listo para instalar
+├── dist/caixun-remote-2.6.apk         # APK listo para instalar
 ├── docs/PROTOCOLO-ADB.md              # detalle del protocolo, AUTH y streaming
 ├── test/                              # herramientas de diagnóstico usadas
 └── README.md
@@ -602,7 +618,7 @@ tv_remote_adb/
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 86 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 89 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
@@ -610,6 +626,9 @@ tv_remote_adb/
 - `AdbKeyPersistenceTest`: la clave RSA se recarga idéntica desde el disco (la
   TV no vuelve a pedir permiso si no cambia la huella) y se crea el directorio
   si falta.
+- `AdbPublicKeyFormatTest`: el payload de `AUTH` usa la estructura
+  `RSAPublicKey` en base64 (524 bytes), con `n0inv`, `rr` y exponente correctos,
+  comentario estable y NUL final; la huella es el MD5 que muestra la TV.
 - `HttpRangeTest`: rangos cerrados, abiertos, sufijo, recorte, 416 y tamaño
   desconocido.
 - `NetInfoTest`: parseo de la salida real de `ip link` / `ip -o -4 addr` de esta

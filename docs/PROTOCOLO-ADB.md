@@ -63,7 +63,7 @@ host → TV   CNXN
 TV → host   AUTH  base      token₁
 host → TV   AUTH  base+1    firma(token₁)      ← se verifica contra adb_keys y falla
 TV → host   AUTH  base      token₂             ← "rechazada, prueba otra vez"
-host → TV   AUTH  base+2    clave pública      ← blob de ~313 B
+host → TV   AUTH  base+2    clave pública      ← base64 RSAPublicKey + NUL (~702 B)
 TV          (muestra «¿Permitir depuración por USB?»)
 usuario     (marca «Permitir siempre» + Permitir)
 TV → host   CNXN
@@ -75,9 +75,11 @@ timeout; el cliente lo traduce a «la TV rechazó la clave».
 La casilla **«Permitir siempre»** no es opcional si se quiere evitar el diálogo:
 sin marcarla, la TV no actualiza su `adb_keys` y la autorización vale solo para
 esa sesión. Al reconectar (o cuando el adbd de la TV se reinicia) vuelve a pedir
-permiso aunque el móvil use exactamente la misma clave. La app guarda el par RSA
-en `files/keys/` del móvil y muestra su huella en Ajustes para detectar si
-alguna vez cambia.
+permiso aunque el móvil use exactamente la misma clave. Además, la clave debe
+enviarse en el formato correcto (ver «Clave pública de AUTH»): si se manda el
+DER X.509, la TV la acepta para esa sesión pero guarda bytes inválidos y el
+diálogo reaparece siempre. La app guarda el par RSA en `files/keys/` del móvil y
+muestra su huella en Ajustes para detectar si alguna vez cambia.
 
 ### 2.3 Los valores de `AUTH` están desplazados +1… pero no se fijan
 
@@ -141,20 +143,34 @@ val firma = cipher.doFinal(digestInfo)          // 256 B para RSA-2048
 > Ojo con el byte de longitud: `0x21` para un token de 20 B. Un valor erróneo
 > hace que la TV rechace la firma sin decir por qué.
 
-### Blob de clave pública
+### Clave pública de `AUTH`
 
-Formato de `adb_auth_host.cpp`:
+ADB **no** usa el DER X.509. El payload de `AUTH base+2` es el texto base64 de
+la estructura `RSAPublicKey` de `adb_auth.h`, seguido de un comentario y un NUL:
 
 ```
-[u32 LE longitud_SPKI][SPKI DER (294 B)][u32 LE longitud_comentario][comentario + NUL]
+u32 LE len        = 64 (palabras de 32 bits del módulo, RSA-2048)
+u32 LE n0inv      = -1 / n[0] mod 2^32
+u8  n[256]        = módulo en little-endian
+u8  rr[256]       = R² mod n, con R = 2^2048, en little-endian
+u32 LE exponente  = 65537
 ```
 
-El comentario usado es `caixun-remote@android\0`; el total resultante son
-313 B. Cualquier otro `arg0` distinto de `base+2` se ignora.
+Son 524 B → 700 caracteres base64 + `" caixun-remote@android"` + NUL.
+`adb_auth_host.cpp` envía la línea de `adbkey.pub` (base64 + comentario) con el
+NUL final; el dispositivo la guarda tal cual en `adb_keys`.
+
+> **Error corregido en la 2.6:** las versiones ≤2.5 enviaban
+> `[u32 LE len_SPKI][SPKI DER][u32 LE len_comment][comment + NUL]`. La TV
+> aceptaba la clave para la sesión actual, pero escribía esos bytes en
+> `/data/misc/adb/adb_keys`; al reconectar no podía decodificarlos
+> (`Invalid base64 key &`) y volvía a pedir autorización aunque se marcara
+> «Permitir siempre».
 
 La clave se genera una vez (RSA 2048) y se guarda en `files/keys/adbkey` y
-`adbkey.pub` (Base64 de PKCS#8 y X.509). La app muestra una huella de 8 bytes
-SHA-256 de la clave pública para compararla con la del diálogo de la TV.
+`adbkey.pub` (Base64 de PKCS#8 y X.509). La app muestra el **MD5** del blob
+`RSAPublicKey` decodificado, en mayúsculas y separado por `:`, igual que el
+diálogo de la TV.
 
 ---
 
