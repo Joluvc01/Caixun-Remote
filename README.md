@@ -222,9 +222,25 @@ sistema dice que puede abrir vídeo o audio. El elegido se usa con `-p
 La TV informa `A2DP Source State: Enabled` pero `A2DP Sink State: Disabled`.
 Puede enviar audio a unos auriculares Bluetooth, pero **no puede recibir audio
 del móvil como altavoz**: el perfil A2DP sink está desactivado en el firmware.
-Por eso emparejar el móvil con la TV no sirve para oír música en ella.
+El motivo concreto es la propiedad
+`bluetooth.profile.a2dp.sink.enabled=false`; desde `adb shell` no se puede
+cambiar (`setprop` falla), `adb root` no está disponible en la build `user` y
+el `A2dpSinkService` existe pero `AdapterService` no lo arranca. Haría falta
+root o un firmware del fabricante que active el perfil; incluso así el audio
+tendría que estar enrutado por la política de audio de la TV.
 
-La alternativa que ya funciona es la misma pestaña **Multimedia**:
+Alternativas que no tocan el firmware:
+
+- **Wi-Fi con la app** (recomendada): pestaña **Multimedia → Añadir archivos →
+  VLC**. El móvil sirve la canción por HTTP y se controla con ⏯ ⏮ ⏭ desde
+  **Mando**, sin usar YouTube.
+- **Chromecast integrado**: la TV tiene `com.google.android.apps.mediashell`;
+  usa el botón de emitir de Spotify, Plex u otra app compatible.
+- **Receptor Bluetooth externo**: un receptor Bluetooth con salida HDMI/óptica
+  conectado a una entrada de la TV. El móvil se empareja con el receptor, no
+  con la TV.
+
+Para música local, la primera opción es la que ya está implementada:
 
 1. Añade la canción con «Añadir archivos» (MP3, M4A, FLAC…).
 2. Elige **VLC** como reproductor.
