@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Solo las capturas temporales que se comparten con FileProvider. -->
+    <cache-path name="capturas" path="capturas/" />
+</paths>

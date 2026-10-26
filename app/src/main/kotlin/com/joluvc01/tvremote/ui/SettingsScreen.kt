@@ -1,5 +1,8 @@
 package com.joluvc01.tvremote.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -40,9 +43,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joluvc01.tvremote.AppSettings
+import com.joluvc01.tvremote.BuildConfig
+import com.joluvc01.tvremote.Macro
 import com.joluvc01.tvremote.adb.ConnState
+import com.joluvc01.tvremote.adb.SoundProfile
 import com.joluvc01.tvremote.adb.TvPlayer
 import com.joluvc01.tvremote.util.Net
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -51,11 +60,16 @@ fun SettingsScreen(
     fingerprint: String,
     log: List<String>,
     players: List<TvPlayer>,
+    macros: List<Macro>,
+    discovered: List<String>,
     busy: Boolean,
     onSaveConnection: (String, Int) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onAutoConnect: (Boolean) -> Unit,
+    onDiscover: () -> Unit,
+    onUseDiscovered: (String) -> Unit,
+    onClearDiscovered: () -> Unit,
     onSaveMac: (String) -> Unit,
     onReadMac: () -> Unit,
     onWol: (Boolean) -> Unit,
@@ -63,15 +77,36 @@ fun SettingsScreen(
     onStreamPort: (Int) -> Unit,
     onSelectPlayer: (String) -> Unit,
     onDetectPlayers: () -> Unit,
+    onApplySoundProfile: (String) -> Unit,
+    onSaveMacro: (String?, String, String) -> Unit,
+    onDeleteMacro: (String) -> Unit,
+    onRestoreMacros: () -> Unit,
     onResetKey: () -> Unit,
     onTest: () -> Unit,
     onClearLog: () -> Unit,
+    onExportLog: (Uri) -> Unit,
 ) {
     var host by remember(settings.host) { mutableStateOf(settings.host) }
     var portText by remember(settings.port) { mutableStateOf(settings.port.toString()) }
     var mac by remember(settings.mac) { mutableStateOf(settings.mac) }
     var streamPortText by remember(settings.streamPort) { mutableStateOf(settings.streamPort.toString()) }
     var showReset by remember { mutableStateOf(false) }
+
+    var editingMacroId by remember { mutableStateOf<String?>(null) }
+    var macroName by remember { mutableStateOf("") }
+    var macroCommands by remember { mutableStateOf("") }
+    var showMacroEditor by remember { mutableStateOf(false) }
+
+    fun openMacroEditor(macro: Macro?) {
+        editingMacroId = macro?.id
+        macroName = macro?.name.orEmpty()
+        macroCommands = macro?.commands?.joinToString("\n").orEmpty()
+        showMacroEditor = true
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri -> uri?.let(onExportLog) }
 
     Column(
         modifier = Modifier
@@ -122,6 +157,30 @@ fun SettingsScreen(
                     TextButton(onClick = onDisconnect) { Text("Desconectar") }
                 } else {
                     TextButton(onClick = onConnect) { Text("Conectar") }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onDiscover, enabled = !busy) { Text("Buscar TV en la red") }
+                if (discovered.isNotEmpty()) {
+                    TextButton(onClick = onClearDiscovered) { Text("Ocultar") }
+                }
+            }
+
+            if (discovered.isNotEmpty()) {
+                Text(
+                    "Toca una TV para usar su IP:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    discovered.forEach { found ->
+                        FilterChip(
+                            selected = found == settings.host,
+                            onClick = { onUseDiscovered(found) },
+                            label = { Text("$found:${settings.port}") },
+                        )
+                    }
                 }
             }
 
@@ -190,6 +249,80 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        Section("Sonido") {
+            Text(
+                "Perfiles guardados en la TV con `settings put`. Se aplican al instante " +
+                    "y se conservan mientras no los cambies.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SoundProfile.ALL.forEach { profile ->
+                    FilterChip(
+                        selected = settings.soundProfile == profile,
+                        onClick = { onApplySoundProfile(profile) },
+                        label = { Text(SoundProfile.label(profile)) },
+                    )
+                }
+            }
+
+            Text(
+                SoundProfile.description(settings.soundProfile),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Estable quita efectos y nivelación y deja el limitador encendido; " +
+                    "Cine conserva el procesado; Original restaura los valores de fábrica.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Section("Macros") {
+            Text(
+                "Cada línea es un comando ADB que se ejecuta en orden. " +
+                    "Puedes combinarlos con los perfiles de sonido.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (macros.isEmpty()) {
+                Text(
+                    "No hay macros. Crea una o restaura los ejemplos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            macros.forEach { macro ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(macro.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${macro.commands.size} comando(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { openMacroEditor(macro) }) { Text("Editar") }
+                    TextButton(
+                        onClick = { onDeleteMacro(macro.id) },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) { Text("Borrar") }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { openMacroEditor(null) }) { Text("Añadir macro") }
+                TextButton(onClick = onRestoreMacros) { Text("Restaurar ejemplos") }
             }
         }
 
@@ -262,10 +395,15 @@ fun SettingsScreen(
                 Button(onClick = onTest, enabled = !busy) { Text("Probar comando") }
                 TextButton(onClick = onClearLog) { Text("Limpiar registro") }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { exportLauncher.launch(logFileName()) }) {
+                    Text("Exportar registro")
+                }
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Text(
-                "Caixun Remote 2.0 · control por ADB directo (sin root)",
+                "Caixun Remote ${BuildConfig.VERSION_NAME} · control por ADB directo (sin root)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -297,6 +435,56 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showMacroEditor) {
+        AlertDialog(
+            onDismissRequest = { showMacroEditor = false },
+            title = { Text(if (editingMacroId == null) "Nueva macro" else "Editar macro") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = macroName,
+                        onValueChange = { macroName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Nombre") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = macroCommands,
+                        onValueChange = { macroCommands = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Comandos ADB, uno por línea") },
+                        minLines = 4,
+                        maxLines = 8,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                    )
+                    Text(
+                        "Ejemplo: input keyevent KEYCODE_HOME",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSaveMacro(editingMacroId, macroName, macroCommands)
+                        showMacroEditor = false
+                    },
+                ) { Text("Guardar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMacroEditor = false }) { Text("Cancelar") }
+            },
+        )
+    }
+}
+
+private fun logFileName(): String {
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    return "caixun-registro-$stamp.txt"
 }
 
 @Composable

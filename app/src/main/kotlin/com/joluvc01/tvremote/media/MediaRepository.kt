@@ -12,8 +12,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * Lista de archivos elegidos con el selector del sistema. Solo guarda URIs con
@@ -62,9 +60,19 @@ class MediaRepository(private val context: Context) {
     }
 
     fun remove(id: String) {
-        val list = _items.value.filterNot { it.id == id }
-        save(list)
-        _items.value = list
+        val plan = planRemoval(_items.value, id)
+        // Sin esto, cada archivo añadido deja un permiso persistente vivo y
+        // Android acaba rechazando los nuevos.
+        plan.uri?.let { uri ->
+            runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(uri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
+        save(plan.remaining)
+        _items.value = plan.remaining
     }
 
     private fun queryName(uri: Uri): String? = runCatching {
@@ -74,12 +82,31 @@ class MediaRepository(private val context: Context) {
             }
     }.getOrNull()
 
-    private fun querySize(uri: Uri): Long = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
-            } ?: -1L
-    }.getOrDefault(-1L)
+    /**
+     * Tamaño del archivo. Algunos proveedores no publican `OpenableColumns.SIZE`;
+     * en ese caso se consulta el descriptor, que es lo que necesita el `Range`.
+     */
+    private fun querySize(uri: Uri): Long {
+        val declared = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
+                } ?: -1L
+        }.getOrDefault(-1L)
+        if (declared > 0) return declared
+
+        val asset = runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")
+        }.getOrNull()
+        asset?.use { if (it.length > 0) return it.length }
+
+        val pfd = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        }.getOrNull()
+        pfd?.use { if (it.statSize > 0) return it.statSize }
+
+        return -1L
+    }
 
     private fun readDuration(uri: Uri): Long = runCatching {
         val retriever = MediaMetadataRetriever()
@@ -91,46 +118,25 @@ class MediaRepository(private val context: Context) {
         }
     }.getOrDefault(0L)
 
-    private fun load(): List<MediaItem> {
-        val raw = prefs.getString(KEY_ITEMS, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val o = array.getJSONObject(i)
-                    add(
-                        MediaItem(
-                            id = o.getString("id"),
-                            uri = o.getString("uri"),
-                            name = o.getString("name"),
-                            mime = o.optString("mime", "application/octet-stream"),
-                            size = o.optLong("size", -1L),
-                            durationMs = o.optLong("duration", 0L),
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
+    private fun load(): List<MediaItem> =
+        MediaItemCodec.decode(prefs.getString(KEY_ITEMS, null))
 
     private fun save(list: List<MediaItem>) {
-        val array = JSONArray()
-        list.forEach { item ->
-            array.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("uri", item.uri)
-                    put("name", item.name)
-                    put("mime", item.mime)
-                    put("size", item.size)
-                    put("duration", item.durationMs)
-                }
-            )
-        }
-        prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
+        prefs.edit().putString(KEY_ITEMS, MediaItemCodec.encode(list)).apply()
     }
 
     private companion object {
         const val KEY_ITEMS = "items"
     }
+}
+
+/** Resultado de quitar un archivo: qué permiso liberar y qué queda en la lista. */
+internal data class RemovalPlan(
+    val uri: String?,
+    val remaining: List<MediaItem>,
+)
+
+internal fun planRemoval(items: List<MediaItem>, id: String): RemovalPlan {
+    val item = items.firstOrNull { it.id == id } ?: return RemovalPlan(null, items)
+    return RemovalPlan(item.uri, items.filterNot { it.id == id })
 }

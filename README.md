@@ -9,10 +9,16 @@ protocolo está implementado a mano en Kotlin.
 
 - Paquete: `com.joluvc01.tvremote`
 - Nombre en el móvil: **Caixun Remote**
-- Versión: 2.1 (versionCode 3), minSdk 26, targetSdk 34
-- APK listo para instalar: `dist/caixun-remote-2.1.apk`
+- Versión: 2.2 (versionCode 4), minSdk 26, targetSdk 34
+- APK listo para instalar: `dist/caixun-remote-2.2.apk`
 - Interfaz: **Mando · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
 
+> **Novedades 2.2:** sin copias de seguridad de la clave ADB, reintentos solo
+> cuando se cae el socket, apps del lanzador detectadas en la TV, descubrimiento
+> por barrido de la subred, perfiles de sonido, macros editables, capturas que
+> se pueden guardar o compartir y exportación del registro. También se soportan
+> `ACTION_SEND_MULTIPLE` y `ACTION_VIEW` para enlaces de YouTube.
+>
 > Actualiza sobre la v1.0 sin desinstalar: se mantienen el mismo paquete y la
 > misma clave de firma.
 
@@ -25,6 +31,8 @@ protocolo está implementado a mano en Kotlin.
 > `network_wow=1`, así que Wake-on-LAN queda como respaldo si algún día se apaga
 > del todo. Compartir un enlace de YouTube abre SmartTube en
 > `PlaybackActivity`, tanto si estaba cerrado como si reproducía otro vídeo.
+> En la 2.2 se verificaron además las consultas de apps del lanzador y el
+> barrido de la subred (`192.168.1.0/24` → `192.168.1.17:5555` en ~1,1 s).
 
 ---
 
@@ -50,12 +58,12 @@ indica; también se puede instalar VLC en la TV.
 
 ### Opción A — desde el APK
 
-1. Copia `dist/caixun-remote-2.1.apk` al móvil (cable, nube o servidor local).
+1. Copia `dist/caixun-remote-2.2.apk` al móvil (cable, nube o servidor local).
    Por ejemplo, desde el portátil:
    ```bash
    cd ~/Projects/tv_remote_adb/dist
    python3 -m http.server 8000 --bind 0.0.0.0
-   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.1.apk
+   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.2.apk
    ```
 2. Abre el APK y permite «instalar apps de origen desconocido» cuando lo pida.
 3. Abre **Caixun Remote**.
@@ -79,7 +87,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 38 tests JVM (protocolo ADB, Range, MAC, YouTube, utilidades)
+./gradlew testDebugUnitTest      # 67 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -88,7 +96,9 @@ Comandos útiles:
 ## 3. Primer uso
 
 1. Abre la pestaña **Mando** (o **Ajustes**) y escribe la IP de la TV
-   (`192.168.1.17:5555`); pulsa **Conectar**.
+   (`192.168.1.17:5555`); pulsa **Conectar**. Si no la sabes, en **Ajustes →
+   Conexión** pulsa **Buscar TV en la red**: barre la subred local buscando el
+   puerto ADB.
 2. En la TV aparece **«¿Permitir depuración por USB?»** con la huella de la
    clave del móvil.
 3. Marca **«Permitir siempre desde esta computadora»** y pulsa **Permitir**.
@@ -101,9 +111,16 @@ La clave RSA del mando se genera la primera vez y se guarda en el
 almacenamiento privado de la app (`files/keys/adbkey`). La IP, la MAC, el
 puerto del stream y el reproductor se guardan en `SharedPreferences`.
 
-La app se conecta sola al abrirla (se puede desactivar en **Ajustes**). Si un
-comando falla porque la TV se ha caído, la conexión se rehace y el comando se
-reintenta una vez.
+La app se conecta sola al abrirla (se puede desactivar en **Ajustes**). Si el
+socket se ha caído antes de ejecutar un comando, la conexión se rehace y el
+comando se reintenta una vez. Un timeout **no** se repite, porque el comando
+podría haber llegado ya a la TV (por ejemplo, un `input keyevent` duplicado).
+La conexión se comprueba cada 15 s con un `echo` inocuo y la barra superior deja
+de mostrar «Conectado» si la TV deja de responder.
+
+Las copias de seguridad están desactivadas (`allowBackup=false` y reglas de
+extracción vacías): la clave ADB y los ajustes de red no se restauran en otro
+móvil.
 
 ---
 
@@ -124,7 +141,8 @@ reintenta una vez.
 | Multimedia | ⏮ ⏪ ⏯ ⏩ ⏭ | `KEYCODE_MEDIA_PREVIOUS`, `REWIND`, `PLAY_PAUSE`, `FAST_FORWARD`, `NEXT` |
 | Energía | Encender | `KEYCODE_WAKEUP` o Wake-on-LAN (ver §7) |
 | Energía | Apagar | `KEYCODE_SLEEP` (por defecto) o `KEYCODE_POWER` |
-| Captura | Captura | `screencap -p`, se muestra en un diálogo |
+| Captura | Captura | `screencap -p`; se muestra, se guarda o se comparte |
+| Macros | botones de macro | secuencia de comandos ADB definida por el usuario |
 | Texto | campo + Enviar | `input text …` (limpia el campo al enviar) |
 
 Mantener pulsada la cruceta o el volumen repite la tecla. Esa repetición usa
@@ -133,26 +151,27 @@ encadenar handshakes.
 
 ### Accesos rápidos
 
-| Etiqueta | Paquete |
-|---|---|
-| SmartTube | `org.smarttube.stable` |
-| Xuper TV | `com.xuper.netxxus` |
-| Stremio | `com.stremio.one` |
-| Navegador | `com.tcl.browser` |
-| Netflix | `com.netflix.ninja` |
-| YouTube | `com.google.android.youtube.tv` |
-| VLC | `org.videolan.vlc` |
-| Kodi | `org.xbmc.kodi` |
+La lista de apps **se detecta en la TV** al conectar (y con el botón
+**Actualizar**). Se consultan las actividades de lanzador:
 
-El lanzamiento usa:
+```
+cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER
+cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+```
+
+Los nombres conocidos (SmartTube, Netflix, VLC, Kodi…) se traducen; para el resto
+se usa el último tramo del paquete. Se ocultan las apps de sistema de MediaTek,
+MStar, el lanzador y los ajustes. Mientras no hay conexión se muestra una lista
+de respaldo con las apps habituales.
+
+El lanzamiento prueba primero:
 
 ```
 monkey -p <paquete> -c android.intent.category.LEANBACK_LAUNCHER 1
 ```
 
-Así no hace falta conocer la actividad principal de cada app (Netflix y YouTube
-no exponen un `LAUNCHER` clásico). Si la app no está instalada, se muestra un
-aviso.
+y, si la app no declara esa categoría, repite con
+`android.intent.category.LAUNCHER`. Si no está instalada, se muestra un aviso.
 
 ### Texto
 
@@ -252,8 +271,10 @@ Para música local, la primera opción es la que ya está implementada:
 
 ## 6. Compartir un vídeo de YouTube en SmartTube
 
-La app se registra como destino de **`ACTION_SEND` `text/plain`**, así que
-aparece en la hoja de compartir de Android. Para enviar un vídeo a la TV:
+La app se registra como destino de **`ACTION_SEND`** y
+**`ACTION_SEND_MULTIPLE`** con `text/plain`, y también responde a
+**`ACTION_VIEW`** para enlaces de YouTube (`youtube.com`, `youtu.be`,
+`music.youtube.com` y `youtube-nocookie.com`). Para enviar un vídeo a la TV:
 
 1. En YouTube (o en el navegador), pulsa **Compartir** y elige **Caixun
    Remote**.
@@ -278,6 +299,8 @@ aparece en la hoja de compartir de Android. Para enviar un vídeo a la TV:
   `com.liskovsoft.smarttubetv.beta`.
 - Solo se envía el enlace: el vídeo lo reproduce SmartTube directamente desde
   Internet, no se copia ni se reenvía desde el móvil.
+- Si se comparten varios enlaces a la vez, se abre el primero y se avisa del
+  total; SmartTube no tiene cola de reproducción en esta app.
 - Si el texto compartido no contiene ningún enlace de YouTube, la app avisa y
   no toca la TV.
 - Verificado en la TV real: el intent abre
@@ -310,7 +333,65 @@ aparece en la hoja de compartir de Android. Para enviar un vídeo a la TV:
 
 ---
 
-## 8. Solución de problemas
+## 8. Sonido, macros, capturas y diagnóstico
+
+### Perfiles de sonido
+
+La Caixun guarda el procesado en ajustes globales. En **Ajustes → Sonido** se
+aplican por ADB con `settings put global`:
+
+| Perfil | Efectos | Nivelación | Surround | DRC | Limitador | Ecualizador |
+|---|---|---|---|---|---|---|
+| **Estable** | off | off | off | off | on | plano |
+| **Cine** | on | off | on | on | on | plano |
+| **Original** | on | on | on | on | off | 500 Hz a -30 |
+
+El perfil aplicado se guarda en `SharedPreferences`. En las pruebas con el
+altavoz interno, **Estable** eliminó la distorsión que aparecía a volumen 30 con
+el ecualizador de fábrica; no puede corregir la limitación física del altavoz.
+
+### Macros
+
+Una macro es una secuencia de comandos ADB con nombre. Se ejecuta desde la
+pestaña **Mando** y se edita en **Ajustes → Macros** (una línea = un comando;
+las líneas vacías y las que empiezan por `#` se ignoran).
+
+Ejemplos incluidos:
+
+```text
+input keyevent KEYCODE_HOME
+monkey -p org.smarttube.stable -c android.intent.category.LEANBACK_LAUNCHER 1
+```
+
+También sirven para combinar sonido y apps:
+
+```text
+settings put global sound_effect Off
+settings put global sound_dts_limiter 1
+input keyevent KEYCODE_HOME
+```
+
+Las macros se guardan en `SharedPreferences` y se pueden borrar o restaurar.
+
+### Capturas
+
+Tras `screencap -p`, el diálogo permite:
+
+- **Guardar** con el selector del sistema (`ACTION_CREATE_DOCUMENT`, `image/png`).
+- **Compartir** con cualquier app. La imagen se escribe en
+  `cache/capturas/` y se expone solo esa carpeta mediante `FileProvider`.
+
+### Registro
+
+**Ajustes → Diagnóstico** muestra los últimos comandos. **Exportar registro**
+crea un `.txt` con el histórico. Antes de registrar, `LogRedactor` sustituye:
+
+- el texto de `input text …` por `<texto>` (privacidad),
+- el token de las URLs `/m/<token>/…` por `/m/…`.
+
+---
+
+## 9. Solución de problemas
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
@@ -326,6 +407,13 @@ aparece en la hoja de compartir de Android. Para enviar un vídeo a la TV:
 | El vídeo se corta al apagar la pantalla | Servicio detenido por el sistema | Mantener la notificación de emisión activa; comprobar que la app no está restringida en batería |
 | No se puede adelantar | El reproductor no usa `Range` | Probar VLC o Just Player |
 | El puerto 8080 está ocupado | Otra app lo usa | Cambiar el puerto en Ajustes o poner `0` (automático) |
+| **Buscar TV** no encuentra nada | La TV está apagada del todo, en otra red o el router aísla a los clientes | Comprobar que el móvil y la TV están en la misma Wi-Fi; encender la TV; desactivar el aislamiento de clientes/AP en el router; escribir la IP a mano |
+| La búsqueda tarda o encuentra varias IP | La subred /24 incluye otros equipos con el puerto 5555 abierto | Probar cada resultado; el puerto se puede cambiar en **Ajustes → Conexión** |
+| El perfil de sonido no cambia nada | El firmware de la TV ignora esos ajustes globales o los reaplica al cambiar de entrada | Comprobar el sonido en los ajustes de la TV; probar **Original** para volver a fábrica; usar una macro con los `settings put` que sí acepte el firmware |
+| El perfil de sonido se pierde tras reiniciar la TV | Algunos firmwares no persisten `settings put global` | Volver a aplicar el perfil al arrancar o crear una macro y ejecutarla |
+| La lista de apps aparece incompleta | La TV no declara esas apps como lanzadores o el paquete está en la lista de ocultos | Pulsar **Actualizar** en **Mando**; revisar `TvApps.IGNORED_PREFIXES` |
+| El enlace compartido no abre SmartTube | SmartTube no está instalado o el texto no contenía una URL de YouTube | Instalar SmartTube en la TV; compartir el enlace (no solo el título) |
+| No se puede guardar o compartir la captura | El selector del sistema no devolvió un destino o falta la app de destino | Repetir la captura; para compartir, comprobar que hay al menos una app que reciba `image/png` |
 
 El estado de la conexión se ve en la barra superior y en **Ajustes**
 (`Conectando…`, `Conectado · IP · modelo`, `Fallo: …`). En **Ajustes →
@@ -338,11 +426,16 @@ clave del móvil y fuerza a la TV a pedir autorización otra vez.
 
 ---
 
-## 9. Seguridad
+## 10. Seguridad
 
 - La clave privada RSA vive **solo en el móvil**, en el directorio privado de
   la app. No se envía nunca; solo se envía la firma y, la primera vez, la
   clave pública.
+- Las copias de seguridad están desactivadas: `allowBackup=false` más
+  `backup_rules.xml` y `data_extraction_rules.xml` sin dominios incluidos. La
+  clave ADB no se puede restaurar en otro móvil.
+- El registro de diagnóstico se redacta antes de mostrarse o exportarse: oculta
+  el texto enviado con `input text` y los tokens de las URLs de medios.
 - La TV guarda la clave autorizada en `adb_keys` (zona de sistema). Para
   revocarla: *Opciones de desarrollador → Revocar autorizaciones de depuración*
   o el botón de la app.
@@ -355,7 +448,7 @@ clave del móvil y fuerza a la TV a pedir autorización otra vez.
 
 ---
 
-## 10. Estructura del proyecto
+## 11. Estructura del proyecto
 
 ```
 tv_remote_adb/
@@ -363,30 +456,35 @@ tv_remote_adb/
 │   ├── build.gradle.kts               # Compose, Material 3, versiones
 │   └── src/
 │       ├── main/
-│       │   ├── AndroidManifest.xml    # INTERNET, FGS dataSync, MainActivity (+ compartir), servicio
+│       │   ├── AndroidManifest.xml    # INTERNET, FGS, SEND/SEND_MULTIPLE/VIEW, FileProvider
 │       │   ├── kotlin/com/joluvc01/tvremote/
 │       │   │   ├── adb/
 │       │   │   │   ├── AdbClient.kt        # protocolo ADB (handshake, auth, streams)
-│       │   │   │   ├── TvConnection.kt     # comandos serializados, reconexión, MAC, reproductores
+│       │   │   │   ├── TvConnection.kt     # comandos, reintentos, health check, apps y reproductores
+│       │   │   │   ├── TvDiscovery.kt      # barrido de la subred /24 buscando el puerto ADB
+│       │   │   │   ├── TvApp.kt            # modelo de app y etiquetas conocidas
+│       │   │   │   ├── SoundProfile.kt     # perfiles Estable/Cine/Original
 │       │   │   │   ├── TvPower.kt          # encender/apagar (WoL + keyevents)
 │       │   │   │   └── WakeOnLan.kt        # magic packet
 │       │   │   ├── media/
-│       │   │   │   ├── MediaStreamServer.kt # HTTP con Range y tokens
+│       │   │   │   ├── MediaStreamServer.kt # HTTP con Range y un solo token activo
 │       │   │   │   ├── HttpRange.kt         # parser de Range (testeable)
-│       │   │   │   ├── MediaRepository.kt   # lista de archivos (URIs persistentes)
-│       │   │   │   ├── PlaybackManager.kt   # publica + am start + servicio
+│       │   │   │   ├── MediaRepository.kt   # lista de archivos y permisos persistentes
+│       │   │   │   ├── MediaItemCodec.kt    # JSON tolerante a entradas corruptas
+│       │   │   │   ├── PlaybackManager.kt   # publica + am start + fallback de reproductor
 │       │   │   │   └── MediaStreamService.kt# foreground service
-│       │   │   ├── ui/                      # Compose: AppRoot, Remote, Media, Settings
-│       │   │   ├── util/                    # IP local, MIME, escapado de shell, enlaces de YouTube
-│       │   │   ├── MainActivity.kt          # UI y recepción de enlaces compartidos
+│       │   │   ├── ui/                      # Compose: AppRoot, Remote, Media, Settings, captura
+│       │   │   ├── util/                    # IP local, MIME, shell, YouTube, ShareText, LogRedactor
+│       │   │   ├── MainActivity.kt          # UI y recepción de SEND/SEND_MULTIPLE/VIEW
 │       │   │   ├── MainViewModel.kt
+│       │   │   ├── MacroStore.kt            # macros editables + codec JSON
 │       │   │   ├── SettingsStore.kt
 │       │   │   └── TvRemoteApp.kt
-│       │   └── res/                        # tema oscuro, icono adaptativo
-│       └── test/kotlin/…                   # tests JVM del protocolo
+│       │   └── res/                        # tema, icono, reglas de backup y file_paths
+│       └── test/kotlin/…                   # 67 tests JVM
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 ├── gradle/wrapper/                    # Gradle 8.9
-├── dist/caixun-remote-2.1.apk         # APK listo para instalar
+├── dist/caixun-remote-2.2.apk         # APK listo para instalar
 ├── docs/PROTOCOLO-ADB.md              # detalle del protocolo, AUTH y streaming
 ├── test/                              # herramientas de diagnóstico usadas
 └── README.md
@@ -397,20 +495,29 @@ tv_remote_adb/
 - **`AdbClient.kt`**: handshake con detección automática del desplazamiento de
   `AUTH`, firma RSA en crudo, validación de `magic` y de CRC cuando el emisor lo
   informa (el adbd moderno manda CRC 0), `exec` por `shell:`.
-- **`TvConnection.kt`**: un mutex serializa todo; si un comando falla, cierra,
-  reconecta y reintenta una vez. `fire()` no reconecta (repetición al mantener).
-  Lee la MAC y detecta reproductores.
+- **`TvConnection.kt`**: un mutex serializa todo. Si el socket se ha caído antes
+  de ejecutar, reconecta y reintenta una vez; un timeout no se repite. `fire()`
+  no reconecta (repetición al mantener). Hace un `echo` de salud cada 15 s, lee
+  la MAC y detecta apps del lanzador y reproductores.
+- **`TvDiscovery.kt`**: barrido concurrente de la subred /24 con `Socket.connect`
+  al puerto ADB (48 conexiones a la vez, 180 ms por host).
+- **`SoundProfile.kt`**: comandos `settings put global` para Estable, Cine y
+  Original.
 - **`MediaStreamServer.kt`**: servidor HTTP mínimo, `Range`, un hilo por
-  conexión, URL con token de 128 bits.
+  conexión, token de 128 bits y solo la publicación activa. Si falta el tamaño,
+  lo consulta al proveedor para no perder el `Range`.
 - **`PlaybackManager.kt`**: publica el archivo, elige IP de la misma subred que
-  la TV, lanza el intent y arranca el servicio.
-- **`YouTubeLink.kt`**: extrae y normaliza los enlaces de YouTube que llegan por
-  `ACTION_SEND` (vídeo, directo, shorts, música y listas).
+  la TV, lanza el intent y, si el reproductor elegido falla, repite en
+  «Automático» y vuelve a dejar esa preferencia.
+- **`YouTubeLink.kt` / `ShareText.kt`**: extraen y normalizan enlaces de
+  `ACTION_SEND`, `ACTION_SEND_MULTIPLE` y `ACTION_VIEW`.
+- **`MacroStore.kt`**: macros de comandos ADB en `SharedPreferences` con
+  codificación JSON tolerante a errores.
 - **`MainViewModel.kt`**: todas las acciones y el estado observable de la UI.
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 38 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 67 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
@@ -423,12 +530,24 @@ tv_remote_adb/
   formatos (`packageName=` y `paquete/actividad`).
 - `YouTubeLinkTest`: extracción y normalización de enlaces de YouTube
   (`youtu.be`, `watch`, `shorts`, `live`, `music.`, listas y texto con título).
+- `ShareTextTest`: `SEND`, `SEND_MULTIPLE` (con deduplicación) y `VIEW`.
+- `SettingsStoreTest`: saneamiento de IP, puertos, MAC, modo de energía y perfil
+  de sonido.
+- `MediaRepositoryTest`: plan de borrado, liberación de la URI, JSON tolerante a
+  entradas corruptas y conservación de campos.
+- `MacroCodecTest`: ida y vuelta de macros, entradas corruptas y editor de
+  comandos.
+- `SoundProfileTest`: valores de los tres perfiles y saneamiento del perfil.
+- `TvDiscoveryTest`: generación de la subred /24 y rechazo de IP inválidas.
+- `LogRedactorTest`: ocultación de texto, tokens y límite de longitud.
+- `RetryPolicyTest`: timeout sin reintento, fallos de socket con reintento y
+  errores de protocolo sin reintento.
 - `ProtocolUtilsTest`: magic packet, escapado de `input text`, comillas, MIME y
   tamaños.
 
 ---
 
-## 11. Herramientas de diagnóstico (`test/`)
+## 12. Herramientas de diagnóstico (`test/`)
 
 | Archivo | Para qué sirve |
 |---|---|
@@ -451,7 +570,7 @@ lanza la prueba. Requiere haber ejecutado antes `./gradlew assembleDebug`.
 
 ---
 
-## 12. Cómo se llegó al protocolo correcto
+## 13. Cómo se llegó al protocolo correcto
 
 1. El `adb` oficial conectaba, pero un cliente propio se quedaba esperando:
    el adbd de esta TV **no** usa los valores de `AUTH` del estándar.
@@ -472,10 +591,14 @@ multimedia) está en [`docs/PROTOCOLO-ADB.md`](docs/PROTOCOLO-ADB.md).
 
 ---
 
-## 13. Cambios habituales
+## 14. Cambios habituales
 
-- **Añadir una app al mando**: añadir la etiqueta→paquete en `apps`
-  (`ui/RemoteScreen.kt`).
+- **Añadir una etiqueta legible para una app**: en `TvApps.KNOWN_LABELS`
+  (`adb/TvApp.kt`). La lista de apps se detecta sola; no hay que tocar la UI.
+- **Ocultar una app del lanzador**: en `TvApps.IGNORED` o
+  `TvApps.IGNORED_PREFIXES`.
+- **Añadir o cambiar un perfil de sonido**: en `adb/SoundProfile.kt`.
+- **Cambiar las macros de ejemplo**: en `MacroStore.DEFAULTS`.
 - **Cambiar la IP o el puerto por defecto**: en `SettingsStore.kt`
   (`AppSettings`).
 - **Ajustar la velocidad de repetición**: los `450` y `280` (ms) de `HoldKey`
@@ -485,3 +608,4 @@ multimedia) está en [`docs/PROTOCOLO-ADB.md`](docs/PROTOCOLO-ADB.md).
 - **Puerto del stream**: en **Ajustes → Multimedia**, o `streamPort` en
   `SettingsStore.kt`.
 - **Añadir un reproductor conocido**: en `TvConnection.detectPlayers()`.
+- **Cambiar el intervalo del health check**: el `15_000` de `MainViewModel.kt`.

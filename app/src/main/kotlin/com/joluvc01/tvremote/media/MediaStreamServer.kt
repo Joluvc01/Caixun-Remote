@@ -55,6 +55,9 @@ class MediaStreamServer(
             random.forEach { byte -> append("%02x".format(byte.toInt() and 0xff)) }
         }
         tokens[token] = item
+        // Solo la reproducción activa debe seguir accesible: los tokens
+        // anteriores se acumulaban hasta cerrar el servidor.
+        tokens.keys.filter { it != token }.forEach { tokens.remove(it) }
         return token
     }
 
@@ -133,7 +136,9 @@ class MediaStreamServer(
         rangeHeader: String?,
         output: OutputStream,
     ) {
-        val size = item.size
+        // El tamaño puede faltar en la lista (proveedor sin SIZE): se consulta
+        // aquí para no perder el Range y poder adelantar.
+        val size = if (item.size > 0) item.size else resolveSize(item)
         val range = parseHttpRange(rangeHeader, size)
         val start = range.start
         val end = range.end
@@ -173,6 +178,22 @@ class MediaStreamServer(
             copyBody(item, start, length, output)
         }
         output.flush()
+    }
+
+    /** Tamaño real del archivo cuando [MediaItem.size] no lo conoce. */
+    private fun resolveSize(item: MediaItem): Long {
+        val uri = Uri.parse(item.uri)
+        val asset = runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")
+        }.getOrNull()
+        asset?.use { if (it.length > 0) return it.length }
+
+        val pfd = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        }.getOrNull()
+        pfd?.use { if (it.statSize > 0) return it.statSize }
+
+        return -1L
     }
 
     private fun copyBody(item: MediaItem, start: Long, length: Long, output: OutputStream) {

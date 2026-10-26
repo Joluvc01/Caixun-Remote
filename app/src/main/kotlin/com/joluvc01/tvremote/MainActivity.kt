@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import com.joluvc01.tvremote.ui.AppRoot
 import com.joluvc01.tvremote.ui.theme.CaixunTheme
+import com.joluvc01.tvremote.util.ShareText
 
 class MainActivity : ComponentActivity() {
 
@@ -52,13 +53,24 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
     }
 
-    /** Recibe enlaces de YouTube compartidos desde la hoja de compartir. */
+    /** Recibe enlaces de YouTube compartidos o abiertos con la app. */
     private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        if (intent.type?.startsWith("text/") != true) return
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            ?: intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
-        intent.removeExtra(Intent.EXTRA_TEXT)
-        viewModel.openSharedText(text)
+        if (intent == null) return
+        val links = when (intent.action) {
+            Intent.ACTION_SEND -> ShareText.fromSend(
+                intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
+                intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT),
+            )
+            Intent.ACTION_SEND_MULTIPLE -> ShareText.fromSendMultiple(multipleTexts(intent))
+            Intent.ACTION_VIEW -> ShareText.fromView(intent.dataString)
+            else -> emptyList()
+        }
+        if (links.isNotEmpty()) viewModel.openSharedLinks(links)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun multipleTexts(intent: Intent): List<CharSequence?> {
+        intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.let { return it }
+        return intent.getStringArrayListExtra(Intent.EXTRA_TEXT).orEmpty()
     }
 }

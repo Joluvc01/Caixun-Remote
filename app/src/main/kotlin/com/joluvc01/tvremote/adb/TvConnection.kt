@@ -2,8 +2,14 @@ package com.joluvc01.tvremote.adb
 
 import com.joluvc01.tvremote.SettingsStore
 import com.joluvc01.tvremote.util.ActivityQuery
+import com.joluvc01.tvremote.util.LogRedactor
 import com.joluvc01.tvremote.util.NetInfo
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.KeyPair
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -24,6 +30,27 @@ sealed interface ConnState {
 }
 
 data class TvPlayer(val packageName: String, val label: String)
+
+/**
+ * Solo se reintenta un comando cuando el fallo indica que el socket se cayó
+ * antes de ejecutarlo. Un timeout no se repite: `input keyevent` o `am start`
+ * ya podrían haber llegado a la TV y se duplicarían.
+ */
+internal fun isRetryableConnectionError(error: Throwable): Boolean = when (error) {
+    is SocketTimeoutException -> false
+    is InterruptedIOException -> false
+    is EOFException -> true
+    is SocketException -> true
+    is UnknownHostException -> true
+    is IOException -> {
+        val message = error.message.orEmpty()
+        message == "sin conexión" ||
+            message.contains("cerró la conexión", ignoreCase = true) ||
+            message.contains("broken pipe", ignoreCase = true) ||
+            message.contains("connection reset", ignoreCase = true)
+    }
+    else -> false
+}
 
 /**
  * Capa de alto nivel sobre [AdbClient]: serializa los comandos, reconecta una vez
@@ -76,7 +103,8 @@ class TvConnection(
     }
 
     /**
-     * Ejecuta un comando. Si la conexión se ha caído, reconecta y lo reintenta una vez.
+     * Ejecuta un comando. Si el socket se cayó, reconecta y lo reintenta una
+     * vez. Si el comando pudo ejecutarse (timeout), no lo repite.
      */
     suspend fun execute(command: String, timeoutMs: Int = 8_000): ByteArray = mutex.withLock {
         try {
@@ -84,6 +112,14 @@ class TvConnection(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!isRetryableConnectionError(e)) {
+                log("! ${msg(e)} — no se reintenta")
+                // Un timeout deja el stream a medias: se cierra para no leer la
+                // respuesta del comando anterior en el siguiente.
+                closeLocked()
+                _state.value = ConnState.Failed(msg(e))
+                throw e
+            }
             log("! ${msg(e)} — reconectando")
             closeLocked()
             val s = settings.state.value
@@ -128,6 +164,30 @@ class TvConnection(
             .map { it.trim() }
             .firstOrNull(NetInfo::isUsableMac)
             ?.lowercase()
+    }
+
+    /** Apps con actividad de lanzador instaladas en la TV. */
+    suspend fun detectApps(): List<TvApp> {
+        val queries = listOf(
+            "cmd package query-activities -a android.intent.action.MAIN " +
+                "-c android.intent.category.LEANBACK_LAUNCHER",
+            "cmd package query-activities -a android.intent.action.MAIN " +
+                "-c android.intent.category.LAUNCHER",
+        )
+        val packages = linkedSetOf<String>()
+        queries.forEach { command ->
+            runCatching { executeText(command, 12_000) }
+                .getOrNull()
+                ?.let(ActivityQuery::parsePackages)
+                ?.forEach { packages += it }
+        }
+        if (packages.isEmpty()) return emptyList()
+
+        return packages.asSequence()
+            .filterNot(TvApps::isIgnored)
+            .map { TvApp(it, TvApps.label(it)) }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+            .toList()
     }
 
     /** Apps de la TV que pueden abrir un vídeo/audio por intent. */
@@ -187,6 +247,30 @@ class TvConnection(
         _log.value = emptyList()
     }
 
+    /**
+     * Comprueba que el socket sigue vivo con un `echo` inocuo. Si la TV se ha
+     * apagado o ha cambiado de red, la UI deja de mostrar «Conectado».
+     */
+    suspend fun healthCheck(): Boolean = mutex.withLock {
+        val c = client ?: return@withLock false
+        if (!c.isConnected()) {
+            markLost("socket cerrado")
+            return@withLock false
+        }
+
+        val ok = runCatching {
+            withContext(Dispatchers.IO) {
+                c.exec("echo ok", 4_000).toString(Charsets.UTF_8).trim() == "ok"
+            }
+        }.getOrDefault(false)
+
+        if (!ok) {
+            markLost("la TV no respondió")
+            return@withLock false
+        }
+        true
+    }
+
     // ------------------------------------------------------------------ interno
 
     private suspend fun connectLocked(host: String, port: Int, waitMs: Int, quiet: Boolean) {
@@ -235,10 +319,19 @@ class TvConnection(
             connectLocked(s.host, s.port, 60_000, quiet = true)
         }
         val c = client ?: throw IOException("sin conexión")
-        log("→ ${command.lineSequence().first().take(140)}")
+        log("→ ${LogRedactor.redact(command)}")
         val out = withContext(Dispatchers.IO) { c.exec(command, timeoutMs) }
         log("← ${out.size} B")
         return out
+    }
+
+    private fun markLost(reason: String) {
+        if (client == null) return
+        closeLocked()
+        if (_state.value is ConnState.Connected) {
+            _state.value = ConnState.Failed("Conexión perdida: $reason")
+            log("! Conexión perdida ($reason)")
+        }
     }
 
     private fun closeLocked() {

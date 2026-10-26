@@ -23,6 +23,8 @@ class PlaybackManager(
         val item: MediaItem,
         val url: String,
         val playerPackage: String?,
+        /** El reproductor elegido falló y se usó el intent automático. */
+        val autoFallback: Boolean = false,
     )
 
     private val mutex = Mutex()
@@ -43,8 +45,33 @@ class PlaybackManager(
         val encodedName = java.net.URLEncoder.encode(item.name, "UTF-8").replace("+", "%20")
         val url = "http://$ip:${stream.port}/m/$token/$encodedName"
         val mime = item.mime.ifBlank { "application/octet-stream" }
-        val player = settings.state.value.playerPackage.ifBlank { null }
+        val chosen = settings.state.value.playerPackage.ifBlank { null }
+        var player = chosen
+        var autoFallback = false
 
+        var output = start(url, mime, player)
+        if (chosen != null && firstFailure(output) != null) {
+            // El paquete elegido ya no existe o no puede abrir este tipo:
+            // se vuelve a «Automático» y se recuerda para no repetir el fallo.
+            settings.update { it.copy(playerPackage = "") }
+            player = null
+            autoFallback = true
+            output = start(url, mime, null)
+        }
+
+        val failure = firstFailure(output)
+        if (failure != null) {
+            throw IOException(
+                "La TV no pudo abrir el archivo. Prueba el reproductor «Automático» " +
+                    "o instala VLC. (${output.lineSequence().firstOrNull { it.isNotBlank() } ?: failure})"
+            )
+        }
+
+        runCatching { MediaStreamService.start(context, item.name) }
+        _state.value = Playback(item, url, player, autoFallback)
+    }
+
+    private suspend fun start(url: String, mime: String, player: String?): String {
         val command = buildString {
             append("am start -a android.intent.action.VIEW -d ")
             append(Shell.quote(url))
@@ -55,19 +82,11 @@ class PlaybackManager(
                 append(player)
             }
         }
-
-        val output = connection.executeText(command, 15_000)
-        val failure = ERROR_MARKERS.firstOrNull { output.contains(it, ignoreCase = true) }
-        if (failure != null) {
-            throw IOException(
-                "La TV no pudo abrir el archivo. Prueba el reproductor «Automático» " +
-                    "o instala VLC. (${output.lineSequence().firstOrNull { it.isNotBlank() } ?: failure})"
-            )
-        }
-
-        runCatching { MediaStreamService.start(context, item.name) }
-        _state.value = Playback(item, url, player)
+        return connection.executeText(command, 15_000)
     }
+
+    private fun firstFailure(output: String): String? =
+        ERROR_MARKERS.firstOrNull { output.contains(it, ignoreCase = true) }
 
     /** Parada desde la UI: cierra el servidor y el servicio. */
     fun stop() {

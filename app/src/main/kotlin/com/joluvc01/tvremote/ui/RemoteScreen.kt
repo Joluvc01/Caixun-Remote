@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,29 +56,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joluvc01.tvremote.AppSettings
+import com.joluvc01.tvremote.Macro
 import com.joluvc01.tvremote.adb.ConnState
+import com.joluvc01.tvremote.adb.TvApp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private data class TvApp(val label: String, val packageName: String)
-
-private val apps = listOf(
-    TvApp("SmartTube", "org.smarttube.stable"),
-    TvApp("Xuper TV", "com.xuper.netxxus"),
-    TvApp("Stremio", "com.stremio.one"),
-    TvApp("Navegador", "com.tcl.browser"),
-    TvApp("Netflix", "com.netflix.ninja"),
-    TvApp("YouTube", "com.google.android.youtube.tv"),
-    TvApp("VLC", "org.videolan.vlc"),
-    TvApp("Kodi", "org.xbmc.kodi"),
-)
-
 @Composable
 fun RemoteScreen(
     settings: AppSettings,
     conn: ConnState,
+    apps: List<TvApp>,
+    macros: List<Macro>,
     onSaveConnection: (String, Int) -> Unit,
     onKey: (String) -> Unit,
     onHold: (String) -> Unit,
@@ -86,6 +78,8 @@ fun RemoteScreen(
     onPowerOn: () -> Unit,
     onPowerOff: () -> Unit,
     onScreenshot: () -> Unit,
+    onDetectApps: () -> Unit,
+    onRunMacro: (Macro) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -153,11 +147,23 @@ fun RemoteScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Text(
-            "APPS",
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "APPS",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onDetectApps) { Text("Actualizar", fontSize = 12.sp) }
+        }
+
+        if (apps.isEmpty()) {
+            Text(
+                "No se detectaron apps. Conecta la TV y pulsa «Actualizar».",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         apps.chunked(3).forEach { chunk ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -166,6 +172,25 @@ fun RemoteScreen(
                 }
                 repeat(3 - chunk.size) {
                     Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+
+        if (macros.isNotEmpty()) {
+            Text(
+                "MACROS",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            macros.chunked(2).forEach { chunk ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chunk.forEach { macro ->
+                        KeyButton(macro.name, Modifier.weight(1f)) { onRunMacro(macro) }
+                    }
+                    repeat(2 - chunk.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }

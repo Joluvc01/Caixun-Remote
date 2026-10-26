@@ -189,6 +189,13 @@ fun MediaScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (current.autoFallback) {
+                            Text(
+                                "El reproductor elegido no respondió; se usó el automático.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         TextButton(onClick = onStop) {
                             Text("Detener emisión", color = MaterialTheme.colorScheme.error)
                         }

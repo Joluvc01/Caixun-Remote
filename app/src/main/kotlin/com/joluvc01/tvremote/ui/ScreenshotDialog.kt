@@ -1,6 +1,9 @@
 package com.joluvc01.tvremote.ui
 
 import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,12 +24,27 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
-fun ScreenshotDialog(bytes: ByteArray, onDismiss: () -> Unit) {
+fun ScreenshotDialog(
+    bytes: ByteArray,
+    onDismiss: () -> Unit,
+    onSave: (Uri) -> Unit,
+    onShare: () -> Unit,
+) {
     val bitmap = remember(bytes) {
         runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
     }
+    val fileName = remember {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        "caixun-captura-$stamp.png"
+    }
+    val save = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/png"),
+    ) { uri -> uri?.let(onSave) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -56,6 +74,8 @@ fun ScreenshotDialog(bytes: ByteArray, onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
+                    TextButton(onClick = { save.launch(fileName) }) { Text("Guardar") }
+                    TextButton(onClick = onShare) { Text("Compartir") }
                     TextButton(onClick = onDismiss) { Text("Cerrar") }
                 }
             }

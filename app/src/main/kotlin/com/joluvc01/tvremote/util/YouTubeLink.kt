@@ -22,12 +22,15 @@ object YouTubeLink {
     )
 
     /** Devuelve la primera URL de YouTube del texto, ya normalizada. */
-    fun extract(text: String): String? {
-        if (text.isBlank()) return null
-        URL.findAll(text).forEach { match ->
-            normalize(match.value)?.let { return it }
-        }
-        return null
+    fun extract(text: String): String? = extractAll(text).firstOrNull()
+
+    /** Devuelve todas las URLs de YouTube del texto, normalizadas y sin repetir. */
+    fun extractAll(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        return URL.findAll(text)
+            .mapNotNull { normalize(it.value) }
+            .distinct()
+            .toList()
     }
 
     /** Normaliza una URL de YouTube; devuelve `null` si no es de YouTube. */

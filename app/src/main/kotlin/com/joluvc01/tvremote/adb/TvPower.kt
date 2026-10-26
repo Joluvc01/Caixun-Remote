@@ -21,7 +21,9 @@ class TvPower(
         val s = settings.state.value
 
         if (connection.isConnected()) {
-            runCatching { connection.execute("input keyevent KEYCODE_WAKEUP", 4_000) }
+            // Si WAKEUP falla, la excepción sube: antes se devolvía «encendida»
+            // aunque el comando no hubiera llegado a la TV.
+            connection.execute("input keyevent KEYCODE_WAKEUP", 4_000)
             return
         }
 
@@ -36,7 +38,7 @@ class TvPower(
             delay(if (attempt == 0) 1_000 else 2_000)
             try {
                 connection.connect(s.host, s.port, 8_000, quiet = true)
-                runCatching { connection.execute("input keyevent KEYCODE_WAKEUP", 4_000) }
+                connection.execute("input keyevent KEYCODE_WAKEUP", 4_000)
                 return
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

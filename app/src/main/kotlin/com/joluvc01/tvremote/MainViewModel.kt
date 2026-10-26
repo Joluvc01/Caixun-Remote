@@ -1,22 +1,37 @@
 package com.joluvc01.tvremote
 
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.joluvc01.tvremote.adb.ConnState
+import com.joluvc01.tvremote.adb.SoundProfile
+import com.joluvc01.tvremote.adb.TvApp
+import com.joluvc01.tvremote.adb.TvApps
+import com.joluvc01.tvremote.adb.TvDiscovery
 import com.joluvc01.tvremote.adb.TvPlayer
 import com.joluvc01.tvremote.media.MediaItem
+import com.joluvc01.tvremote.util.Net
 import com.joluvc01.tvremote.util.Shell
-import com.joluvc01.tvremote.util.YouTubeLink
+import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
 
@@ -27,11 +42,19 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     val log: StateFlow<List<String>> = container.connection.log
     val fingerprint: StateFlow<String> = container.connection.fingerprint
     val mediaItems: StateFlow<List<MediaItem>> = container.media.items
+    val macros: StateFlow<List<Macro>> = container.macros.macros
     val playback: StateFlow<com.joluvc01.tvremote.media.PlaybackManager.Playback?> =
         container.playback.state
 
     private val _players = MutableStateFlow<List<TvPlayer>>(emptyList())
     val players: StateFlow<List<TvPlayer>> = _players.asStateFlow()
+
+    /** Apps del lanzador de la TV; la lista de respaldo se usa hasta detectarlas. */
+    private val _apps = MutableStateFlow(TvApps.fallback)
+    val apps: StateFlow<List<TvApp>> = _apps.asStateFlow()
+
+    private val _discovered = MutableStateFlow<List<String>>(emptyList())
+    val discovered: StateFlow<List<String>> = _discovered.asStateFlow()
 
     private val _screenshot = MutableStateFlow<ByteArray?>(null)
     val screenshot: StateFlow<ByteArray?> = _screenshot.asStateFlow()
@@ -43,11 +66,22 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     val messages: Flow<String> = _messages.receiveAsFlow()
 
     init {
+        // Health check: la UI no debe seguir diciendo «Conectado» con la TV caída.
+        viewModelScope.launch {
+            while (isActive) {
+                delay(15_000)
+                if (container.connection.isConnected()) {
+                    container.connection.healthCheck()
+                }
+            }
+        }
+
         viewModelScope.launch {
             val s = settings.value
             if (!s.autoConnect) return@launch
             runCatching {
                 container.connection.ensureConnected(s.host, s.port, 120_000, quiet = true)
+                detectAppsQuietly()
                 detectPlayersQuietly()
                 learnMacQuietly()
             }
@@ -66,6 +100,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             if (targetHost != s.host || targetPort != s.port) {
                 container.settings.update { it.copy(host = targetHost, port = targetPort) }
             }
+            detectAppsQuietly()
             detectPlayersQuietly()
             learnMacQuietly()
             message("Conectado a $targetHost:$targetPort")
@@ -93,6 +128,34 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
 
     fun setAutoConnect(enabled: Boolean) {
         container.settings.update { it.copy(autoConnect = enabled) }
+    }
+
+    /** Barrido de la subred local buscando el puerto ADB. */
+    fun discoverTvs() {
+        launchBusy {
+            val local = Net.localIpv4(settings.value.host)
+                ?: throw IOException("El móvil no está conectado a una red local")
+            val port = settings.value.port
+            message("Buscando TVs en ${local.substringBeforeLast('.')}.0/24…")
+            _discovered.value = TvDiscovery.discover(localIp = local, port = port)
+            message(
+                if (_discovered.value.isEmpty()) {
+                    "No encontré ninguna TV con el puerto $port abierto"
+                } else {
+                    "${_discovered.value.size} TV(s): ${_discovered.value.joinToString()}"
+                }
+            )
+        }
+    }
+
+    fun useDiscovered(host: String) {
+        val port = settings.value.port
+        _discovered.value = emptyList()
+        saveConnection(host, port)
+    }
+
+    fun clearDiscovered() {
+        _discovered.value = emptyList()
     }
 
     // --------------------------------------------------------------- mando
@@ -123,14 +186,32 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     fun launchApp(pkg: String) {
         viewModelScope.launch {
             runCatching {
-                val out = container.connection.executeText(
+                var output = container.connection.executeText(
                     "monkey -p $pkg -c android.intent.category.LEANBACK_LAUNCHER 1",
                     10_000,
                 )
-                if (out.contains("No activities found", true) || out.contains("monkey aborted", true)) {
+                if (monkeyFailed(output)) {
+                    // Algunas apps de TV solo declaran el lanzador normal.
+                    output = container.connection.executeText(
+                        "monkey -p $pkg -c android.intent.category.LAUNCHER 1",
+                        10_000,
+                    )
+                }
+                if (monkeyFailed(output)) {
                     throw IOException("La app no está instalada en la TV: $pkg")
                 }
             }.onFailure { message(it) }
+        }
+    }
+
+    fun detectApps() {
+        launchBusy {
+            _apps.value = container.connection.detectApps()
+            if (_apps.value.isEmpty()) {
+                message("No pude leer las apps de la TV")
+            } else {
+                message("${_apps.value.size} apps encontradas en la TV")
+            }
         }
     }
 
@@ -145,6 +226,56 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
 
     fun clearScreenshot() {
         _screenshot.value = null
+    }
+
+    fun saveScreenshot(uri: Uri) {
+        val bytes = _screenshot.value ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IOException("No se pudo abrir el archivo de destino")
+                }
+                message("Captura guardada")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                message(e)
+            }
+        }
+    }
+
+    fun shareScreenshot() {
+        val bytes = _screenshot.value ?: return
+        viewModelScope.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) {
+                    val dir = File(app.cacheDir, "capturas").apply { mkdirs() }
+                    val file = File(dir, screenshotName())
+                    file.writeBytes(bytes)
+                    FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+                }
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    // ClipData + permiso en el chooser: así cualquier app elegida
+                    // recibe acceso temporal, también en Android 12+.
+                    clipData = android.content.ClipData.newRawUri("captura", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                app.startActivity(
+                    Intent.createChooser(send, "Compartir captura")
+                        .addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_ACTIVITY_NEW_TASK,
+                        ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                message(e)
+            }
+        }
     }
 
     // ------------------------------------------------------------- energía
@@ -217,8 +348,11 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     fun detectPlayers() {
         launchBusy {
             _players.value = container.connection.detectPlayers()
-            message(if (_players.value.isEmpty()) "No encontré reproductores instalados" else
-                "Reproductores: ${_players.value.joinToString { it.label }}")
+            validatePlayer()
+            message(
+                if (_players.value.isEmpty()) "No encontré reproductores instalados"
+                else "Reproductores: ${_players.value.joinToString { it.label }}"
+            )
         }
     }
 
@@ -226,22 +360,83 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         container.settings.update { it.copy(streamPort = port.coerceIn(0, 65535)) }
     }
 
+    // --------------------------------------------------------------- sonido
+
+    fun applySoundProfile(profile: String) {
+        val id = SoundProfile.sanitize(profile)
+        launchBusy {
+            ensureConnected()
+            SoundProfile.commands(id).forEach {
+                container.connection.execute(it, 8_000)
+            }
+            container.settings.update { it.copy(soundProfile = id) }
+            message("Perfil de sonido aplicado: ${SoundProfile.label(id)}")
+        }
+    }
+
+    // ---------------------------------------------------------------- macros
+
+    fun runMacro(macro: Macro) {
+        if (macro.commands.isEmpty()) {
+            message("La macro «${macro.name}» no tiene comandos")
+            return
+        }
+        launchBusy {
+            ensureConnected()
+            macro.commands.forEach {
+                container.connection.execute(it, 10_000)
+            }
+            message("Macro ejecutada: ${macro.name}")
+        }
+    }
+
+    fun saveMacro(id: String?, name: String, commandsText: String) {
+        val cleanName = name.trim()
+        val commands = MacroCodec.parseCommands(commandsText)
+        if (cleanName.isBlank()) {
+            message("Ponle un nombre a la macro")
+            return
+        }
+        if (commands.isEmpty()) {
+            message("La macro no tiene comandos")
+            return
+        }
+        container.macros.save(
+            Macro(
+                id = id ?: container.macros.newId(),
+                name = cleanName,
+                commands = commands,
+            )
+        )
+        message("Macro guardada: $cleanName")
+    }
+
+    fun deleteMacro(id: String) {
+        container.macros.remove(id)
+        message("Macro eliminada")
+    }
+
+    fun restoreMacros() {
+        container.macros.restoreDefaults()
+        message("Macros de ejemplo restauradas")
+    }
+
     // ------------------------------------------------------------- compartir
 
     /**
-     * Abre en SmartTube el enlace de YouTube que llega desde la hoja de
-     * compartir del móvil (YouTube envía `ACTION_SEND` con `text/plain`).
+     * Abre en SmartTube los enlaces que llegan de la hoja de compartir o de un
+     * `ACTION_VIEW`. Si hay varios, se abre el primero (SmartTube no tiene cola).
      */
-    fun openSharedText(text: String?) {
-        val link = YouTubeLink.extract(text.orEmpty())
-        if (link == null) {
+    fun openSharedLinks(links: List<String>) {
+        val target = links.firstOrNull()
+        if (target == null) {
             message("No encontré un enlace de YouTube en lo compartido")
             return
         }
         launchBusy {
             ensureConnected()
             val pkg = findSmartTube()
-            val command = "am start -a android.intent.action.VIEW -d ${Shell.quote(link)} -p $pkg"
+            val command = "am start -a android.intent.action.VIEW -d ${Shell.quote(target)} -p $pkg"
             val output = container.connection.executeText(command, 15_000)
             val failure = ERROR_MARKERS.firstOrNull { output.contains(it, ignoreCase = true) }
             if (failure != null) {
@@ -250,7 +445,8 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
                         (output.lineSequence().firstOrNull { it.isNotBlank() } ?: failure)
                 )
             }
-            message("Abriendo en SmartTube: $link")
+            val extra = if (links.size > 1) " (${links.size} enlaces; se abre el primero)" else ""
+            message("Abriendo en SmartTube: $target$extra")
         }
     }
 
@@ -274,6 +470,24 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         container.connection.clearLog()
     }
 
+    fun exportLog(uri: Uri) {
+        val text = log.value.joinToString("\n").ifBlank { "(sin actividad)" } + "\n"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use {
+                        it.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: throw IOException("No se pudo abrir el archivo de destino")
+                }
+                message("Registro exportado")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                message(e)
+            }
+        }
+    }
+
     // ------------------------------------------------------------- internos
 
     /** Conecta si hace falta, sin cerrar una conexión ya establecida. */
@@ -293,9 +507,28 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             ?: throw IOException("SmartTube no está instalado en la TV")
     }
 
+    private suspend fun detectAppsQuietly() {
+        if (!container.connection.isConnected()) return
+        val detected = runCatching { container.connection.detectApps() }.getOrNull() ?: return
+        if (detected.isNotEmpty()) _apps.value = detected
+    }
+
     private suspend fun detectPlayersQuietly() {
-        if (_players.value.isNotEmpty() || !container.connection.isConnected()) return
+        if (!container.connection.isConnected()) return
+        // Se refresca en cada conexión: si se cambia de TV o se desinstala una
+        // app, la lista y la validación del reproductor deben ser actuales.
         runCatching { _players.value = container.connection.detectPlayers() }
+        validatePlayer()
+    }
+
+    /** Si el reproductor guardado ya no está instalado, vuelve a «Automático». */
+    private fun validatePlayer() {
+        val selected = settings.value.playerPackage
+        if (selected.isBlank() || _players.value.isEmpty()) return
+        if (_players.value.none { it.packageName == selected }) {
+            container.settings.update { it.copy(playerPackage = "") }
+            message("El reproductor elegido ya no está en la TV; se usará el automático")
+        }
     }
 
     /**
@@ -313,7 +546,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             _busy.value = true
             try {
                 block()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 message(e)
@@ -329,6 +562,15 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
 
     private fun message(error: Throwable) {
         message(error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName)
+    }
+
+    private fun monkeyFailed(output: String): Boolean =
+        output.contains("No activities found", ignoreCase = true) ||
+            output.contains("monkey aborted", ignoreCase = true)
+
+    private fun screenshotName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return "caixun-captura-$stamp.png"
     }
 
     private fun pngOffset(bytes: ByteArray): Int {

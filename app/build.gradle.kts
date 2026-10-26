@@ -11,8 +11,8 @@ android {
         applicationId = "com.joluvc01.tvremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "2.2"
     }
 
     buildTypes {
@@ -65,4 +65,6 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    // org.json real para los tests JVM (el android.jar de test solo trae stubs).
+    testImplementation("org.json:json:20231013")
 }

@@ -44,6 +44,9 @@ fun AppRoot(vm: MainViewModel) {
     val conn by vm.connState.collectAsStateWithLifecycle()
     val items by vm.mediaItems.collectAsStateWithLifecycle()
     val players by vm.players.collectAsStateWithLifecycle()
+    val apps by vm.apps.collectAsStateWithLifecycle()
+    val macros by vm.macros.collectAsStateWithLifecycle()
+    val discovered by vm.discovered.collectAsStateWithLifecycle()
     val playback by vm.playback.collectAsStateWithLifecycle()
     val log by vm.log.collectAsStateWithLifecycle()
     val fingerprint by vm.fingerprint.collectAsStateWithLifecycle()
@@ -123,6 +126,8 @@ fun AppRoot(vm: MainViewModel) {
                 0 -> RemoteScreen(
                     settings = settings,
                     conn = conn,
+                    apps = apps,
+                    macros = macros,
                     onSaveConnection = vm::saveConnection,
                     onKey = vm::sendKey,
                     onHold = vm::holdKey,
@@ -131,6 +136,8 @@ fun AppRoot(vm: MainViewModel) {
                     onPowerOn = vm::powerOn,
                     onPowerOff = vm::powerOff,
                     onScreenshot = vm::screenshot,
+                    onDetectApps = vm::detectApps,
+                    onRunMacro = vm::runMacro,
                 )
                 1 -> MediaScreen(
                     mediaItems = items,
@@ -150,11 +157,16 @@ fun AppRoot(vm: MainViewModel) {
                     fingerprint = fingerprint,
                     log = log,
                     players = players,
+                    macros = macros,
+                    discovered = discovered,
                     busy = busy,
                     onSaveConnection = vm::saveConnection,
                     onConnect = { vm.connect() },
                     onDisconnect = vm::disconnect,
                     onAutoConnect = vm::setAutoConnect,
+                    onDiscover = vm::discoverTvs,
+                    onUseDiscovered = vm::useDiscovered,
+                    onClearDiscovered = vm::clearDiscovered,
                     onSaveMac = vm::setMac,
                     onReadMac = vm::readMac,
                     onWol = vm::setWol,
@@ -162,9 +174,14 @@ fun AppRoot(vm: MainViewModel) {
                     onStreamPort = vm::setStreamPort,
                     onSelectPlayer = vm::setPlayer,
                     onDetectPlayers = vm::detectPlayers,
+                    onApplySoundProfile = vm::applySoundProfile,
+                    onSaveMacro = vm::saveMacro,
+                    onDeleteMacro = vm::deleteMacro,
+                    onRestoreMacros = vm::restoreMacros,
                     onResetKey = vm::resetKey,
                     onTest = vm::testCommand,
                     onClearLog = vm::clearLog,
+                    onExportLog = vm::exportLog,
                 )
             }
 
@@ -179,6 +196,11 @@ fun AppRoot(vm: MainViewModel) {
     }
 
     screenshot?.let { bytes ->
-        ScreenshotDialog(bytes = bytes, onDismiss = vm::clearScreenshot)
+        ScreenshotDialog(
+            bytes = bytes,
+            onDismiss = vm::clearScreenshot,
+            onSave = vm::saveScreenshot,
+            onShare = vm::shareScreenshot,
+        )
     }
 }
