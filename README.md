@@ -9,17 +9,17 @@ protocolo está implementado a mano en Kotlin.
 
 - Paquete: `com.joluvc01.tvremote`
 - Nombre en el móvil: **Caixun Remote**
-- Versión: 2.3 (versionCode 5), minSdk 26, targetSdk 34
-- APK listo para instalar: `dist/caixun-remote-2.3.apk`
-- Interfaz: **Mando · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
+- Versión: 2.4 (versionCode 6), minSdk 26, targetSdk 34
+- APK listo para instalar: `dist/caixun-remote-2.4.apk`
+- Interfaz: **Mando · Puntero · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
 
-> **Novedades 2.3:** deslizador de volumen con el nivel real de la TV y sin la
-> lista de apps del lanzador en la pestaña **Mando** (se quitó por completo: ya
-> no se consultan ni se lanzan apps desde el mando). El resto sigue igual que en
-> la 2.2: sonido, macros, capturas, descubrimiento por subred y enlaces de
-> YouTube en SmartTube.
+> **Novedades 2.4:** pestaña **Puntero** con un touchpad de dos modos.
+> **Toque** mapea el pad a la pantalla de la TV y envía taps, arrastres y
+> pulsaciones largas; **Flechas** convierte los gestos en teclas de foco para
+> cualquier app de TV. Incluye el deslizador de volumen y la limpieza de apps
+> de la 2.3.
 >
-> Actualiza sobre la 2.2 sin desinstalar: se mantienen el mismo paquete y la
+> Actualiza sobre la 2.3 sin desinstalar: se mantienen el mismo paquete y la
 > misma clave de firma.
 
 > **Probado en la TV real (24/10/2026):** handshake en 192–313 ms, `echo`, modelo
@@ -34,7 +34,10 @@ protocolo está implementado a mano en Kotlin.
 > En la 2.2 se verificó el barrido de la subred
 > (`192.168.1.0/24` → `192.168.1.17:5555` en ~1,1 s). En la 2.3 se comprobó
 > que el shell no puede fijar el volumen de golpe (`AUDIO_MEDIA_VOLUME` denegado)
-> y que `input keyevent` con varias teclas sí mueve el nivel real.
+> y que `input keyevent` con varias teclas sí mueve el nivel real. En la 2.4 se
+> comprobó que ADB **no** puede mover ni dibujar el puntero del sistema (los
+> eventos inyectados no pasan por el `CursorInputMapper`): por eso el touchpad
+> usa toques absolutos o gestos de foco, nunca un cursor.
 
 ---
 
@@ -60,12 +63,12 @@ indica; también se puede instalar VLC en la TV.
 
 ### Opción A — desde el APK
 
-1. Copia `dist/caixun-remote-2.3.apk` al móvil (cable, nube o servidor local).
+1. Copia `dist/caixun-remote-2.4.apk` al móvil (cable, nube o servidor local).
    Por ejemplo, desde el portátil:
    ```bash
    cd ~/Projects/tv_remote_adb/dist
    python3 -m http.server 8000 --bind 0.0.0.0
-   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.3.apk
+   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.4.apk
    ```
 2. Abre el APK y permite «instalar apps de origen desconocido» cuando lo pida.
 3. Abre **Caixun Remote**.
@@ -89,7 +92,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 73 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
+./gradlew testDebugUnitTest      # 84 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -126,7 +129,7 @@ móvil.
 
 ---
 
-## 4. Qué hace cada botón (pestaña Mando)
+## 4. Qué hace cada botón (pestañas Mando y Puntero)
 
 | Zona | Botón | Comando ADB |
 |---|---|---|
@@ -184,6 +187,37 @@ siguen funcionando y refrescan el deslizador.
 `input text` no acepta espacios literales: se envían como `%s`, y los
 caracteres con significado para el shell (`; & | < > $ \` * ? # ~ ^ { } ( )`)
 se escapan. El campo se vacía al terminar.
+
+### Touchpad (pestaña Puntero)
+
+El pad ocupa el resto de la pantalla y se divide igual que la TV. El tamaño se
+lee al conectar con `wm size` (la TV devuelve `Physical size: 3840x2160` y
+`Override size: 1920x1080`; `input` usa el override) y se puede refrescar con el
+botón de la esquina. Los dos modos se cambian con los chips **Toque** y
+**Flechas**:
+
+| Modo | Gesto | Comando ADB |
+|---|---|---|
+| Toque | tocar | `input tap <x> <y>` |
+| Toque | deslizar | `input swipe <x1> <y1> <x2> <y2> 250` |
+| Toque | mantener | `input swipe <x> <y> <x> <y> 900` |
+| Flechas | tocar | `KEYCODE_DPAD_CENTER` |
+| Flechas | deslizar | `KEYCODE_DPAD_*` repetido (1–6 veces según la distancia) |
+| Flechas | mantener | `KEYCODE_BACK` |
+
+En **Toque** el dedo apunta directamente: si tocas el centro del pad, se pulsa
+el centro de la TV. Sirve en apps que aceptan toque (explorador de archivos,
+navegadores…). En **Flechas** el pad se comporta como un mando: funciona en el
+launcher, SmartTube, Netflix y cualquier app de TV. El último gesto se muestra
+en una etiqueta sobre el pad para saber qué se ha enviado.
+
+**No hay cursor visible** y no es un fallo: ADB no puede mover el puntero del
+sistema. Android solo dibuja el cursor con un ratón físico, y los eventos
+inyectados con `input mouse …` no pasan por el `CursorInputMapper`. Además, cada
+gesto es un comando ADB (~0,2–0,5 s), así que un arrastre continuo con cursor
+en vivo no sería fluido. Por eso el modo Toque usa la posición absoluta. El
+navegador TCL responde de forma irregular a los toques sintéticos; para él (y
+para el launcher) es más fiable el modo **Flechas**.
 
 ---
 
@@ -408,6 +442,9 @@ crea un `.txt` con el histórico. Antes de registrar, `LogRedactor` sustituye:
 | Los comandos no hacen nada | El diálogo sigue abierto o la TV perdió la red | Pulsar Conectar de nuevo; comprobar Wi-Fi de la TV |
 | La TV cambió de IP | DHCP | Escribir la nueva IP o reservarla en el router |
 | `screencap` falla | Texto del wrapper MStar antes del PNG | La app recorta desde la firma `\x89PNG`; si aun así falla, reintentar |
+| El touchpad no reacciona | La app de la TV ignora los toques sintéticos (launcher, SmartTube, navegador TCL) | Cambiar a **Flechas** en la pestaña **Puntero**; el modo Toque solo sirve en apps táctiles |
+| El touchpad está bloqueado y pone «No sé el tamaño» | No se ha leído `wm size` | Pulsar el botón de refrescar o **Leer pantalla**; comprobar que la TV responde a `wm size` |
+| El toque cae desviado | La TV cambió de resolución o de zoom | Refrescar el tamaño de pantalla y volver a probar |
 | «No pude encender la TV» | Falta la MAC o la TV no admite WoL | Leer la MAC; activar WoL en la TV; probar el modo **Power** |
 | La TV no abre el archivo | No hay reproductor compatible o el intent falla | Elegir VLC en el desplegable o instalar VLC en la TV |
 | El vídeo se corta al apagar la pantalla | Servicio detenido por el sistema | Mantener la notificación de emisión activa; comprobar que la app no está restringida en batería |
@@ -451,7 +488,8 @@ clave del móvil y fuerza a la TV a pedir autorización otra vez.
   expongas el puerto 5555 a Internet.
 - El servidor HTTP de multimedia usa URLs con token aleatorio de 128 bits, pero
   no está autenticado ni cifrado: está pensado para la LAN de casa.
-- Al ser un APK de debug, no está pensado para publicarse en tiendas.
+- Al estar firmado con la keystore de debug, no está pensado para publicarse en
+  tiendas.
 
 ---
 
@@ -467,9 +505,10 @@ tv_remote_adb/
 │       │   ├── kotlin/com/joluvc01/tvremote/
 │       │   │   ├── adb/
 │       │   │   │   ├── AdbClient.kt        # protocolo ADB (handshake, auth, streams)
-│       │   │   │   ├── TvConnection.kt     # comandos, reintentos, health check, apps y reproductores
+│       │   │   │   ├── TvConnection.kt     # comandos, reintentos, volumen, pantalla y reproductores
 │       │   │   │   ├── TvDiscovery.kt      # barrido de la subred /24 buscando el puerto ADB
 │       │   │   │   ├── TvVolume.kt         # nivel de volumen y parser de media_session
+│       │   │   │   ├── TvScreen.kt         # tamaño lógico de pantalla y parser de wm size
 │       │   │   │   ├── SoundProfile.kt     # perfiles Estable/Cine/Original
 │       │   │   │   ├── TvPower.kt          # encender/apagar (WoL + keyevents)
 │       │   │   │   └── WakeOnLan.kt        # magic packet
@@ -480,7 +519,7 @@ tv_remote_adb/
 │       │   │   │   ├── MediaItemCodec.kt    # JSON tolerante a entradas corruptas
 │       │   │   │   ├── PlaybackManager.kt   # publica + am start + fallback de reproductor
 │       │   │   │   └── MediaStreamService.kt# foreground service
-│       │   │   ├── ui/                      # Compose: AppRoot, Remote, Media, Settings, captura
+│       │   │   ├── ui/                      # Compose: AppRoot, Mando, Puntero, Multimedia, Ajustes
 │       │   │   ├── util/                    # IP local, MIME, shell, YouTube, ShareText, LogRedactor
 │       │   │   ├── MainActivity.kt          # UI y recepción de SEND/SEND_MULTIPLE/VIEW
 │       │   │   ├── MainViewModel.kt
@@ -488,10 +527,10 @@ tv_remote_adb/
 │       │   │   ├── SettingsStore.kt
 │       │   │   └── TvRemoteApp.kt
 │       │   └── res/                        # tema, icono, reglas de backup y file_paths
-│       └── test/kotlin/…                   # 73 tests JVM
+│       └── test/kotlin/…                   # 84 tests JVM
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 ├── gradle/wrapper/                    # Gradle 8.9
-├── dist/caixun-remote-2.3.apk         # APK listo para instalar
+├── dist/caixun-remote-2.4.apk         # APK listo para instalar
 ├── docs/PROTOCOLO-ADB.md              # detalle del protocolo, AUTH y streaming
 ├── test/                              # herramientas de diagnóstico usadas
 └── README.md
@@ -505,7 +544,8 @@ tv_remote_adb/
 - **`TvConnection.kt`**: un mutex serializa todo. Si el socket se ha caído antes
   de ejecutar, reconecta y reintenta una vez; un timeout no se repite. `fire()`
   no reconecta (repetición al mantener). Hace un `echo` de salud cada 15 s, lee
-  la MAC, detecta reproductores y lee/ajusta el volumen.
+  la MAC, detecta reproductores, lee/ajusta el volumen y lee el tamaño de
+  pantalla para el touchpad.
 - **`TvDiscovery.kt`**: barrido concurrente de la subred /24 con `Socket.connect`
   al puerto ADB (48 conexiones a la vez, 180 ms por host).
 - **`SoundProfile.kt`**: comandos `settings put global` para Estable, Cine y
@@ -524,7 +564,7 @@ tv_remote_adb/
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 73 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 84 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
@@ -551,6 +591,12 @@ tv_remote_adb/
   errores de protocolo sin reintento.
 - `ProtocolUtilsTest`: magic packet, escapado de `input text`, comillas, MIME y
   tamaños.
+- `VolumeReaderTest`: nivel y rango de `cmd media_session volume --get`, recorte
+  y valores inválidos.
+- `ScreenSizeReaderTest`: preferencia del tamaño *override* sobre el físico y
+  rechazo de tamaños inválidos.
+- `PointerMathTest`: mapeo pad→pantalla, recorte de bordes y conversión de
+  arrastres a teclas de foco con su número de repeticiones.
 
 ---
 
@@ -602,6 +648,10 @@ multimedia) está en [`docs/PROTOCOLO-ADB.md`](docs/PROTOCOLO-ADB.md).
 
 - **Cambiar cómo se lee el volumen**: en `adb/TvVolume.kt` (formato de
   `cmd media_session volume --get`).
+- **Cambiar el mapeo del touchpad**: en `ui/PointerMath.kt` (proporción
+  pad→pantalla y píxeles por paso de foco).
+- **Cambiar el modo por defecto del touchpad**: en `ui/AppRoot.kt`
+  (`pointerMode` empieza en `POINTER_MODE_TOUCH`).
 - **Añadir o cambiar un perfil de sonido**: en `adb/SoundProfile.kt`.
 - **Cambiar las macros de ejemplo**: en `MacroStore.DEFAULTS`.
 - **Cambiar la IP o el puerto por defecto**: en `SettingsStore.kt`

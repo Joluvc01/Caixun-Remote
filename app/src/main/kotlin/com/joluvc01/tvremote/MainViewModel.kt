@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.joluvc01.tvremote.adb.ConnState
+import com.joluvc01.tvremote.adb.ScreenSize
 import com.joluvc01.tvremote.adb.SoundProfile
 import com.joluvc01.tvremote.adb.TvDiscovery
 import com.joluvc01.tvremote.adb.TvPlayer
@@ -52,6 +53,10 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     private val _volume = MutableStateFlow<VolumeState?>(null)
     val volume: StateFlow<VolumeState?> = _volume.asStateFlow()
 
+    /** Pantalla lógica de la TV, para traducir el touchpad a coordenadas. */
+    private val _screen = MutableStateFlow<ScreenSize?>(null)
+    val screen: StateFlow<ScreenSize?> = _screen.asStateFlow()
+
     private val _discovered = MutableStateFlow<List<String>>(emptyList())
     val discovered: StateFlow<List<String>> = _discovered.asStateFlow()
 
@@ -83,6 +88,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
                 detectPlayersQuietly()
                 learnMacQuietly()
                 refreshVolumeQuietly()
+                refreshScreenSizeQuietly()
             }
         }
     }
@@ -102,6 +108,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             detectPlayersQuietly()
             learnMacQuietly()
             refreshVolumeQuietly()
+            refreshScreenSizeQuietly()
             message("Conectado a $targetHost:$targetPort")
         }
     }
@@ -110,6 +117,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         viewModelScope.launch {
             runCatching { container.connection.disconnect() }
             _volume.value = null
+            _screen.value = null
             message("Desconectado")
         }
     }
@@ -210,6 +218,50 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
                         _volume.value = state
                     }
                 }
+                .onFailure { message(it) }
+        }
+    }
+
+    /** Lee el tamaño lógico de la pantalla (lo usa el touchpad). */
+    fun refreshScreenSize() {
+        viewModelScope.launch {
+            if (!container.connection.isConnected()) {
+                message("Conecta la TV para leer la pantalla")
+                return@launch
+            }
+            refreshScreenSizeQuietly()
+            if (_screen.value == null) message("No pude leer el tamaño de la pantalla")
+        }
+    }
+
+    /** Toque absoluto en coordenadas de la pantalla de la TV (modo Toque). */
+    fun pointerTap(x: Int, y: Int) {
+        viewModelScope.launch {
+            runCatching { container.connection.tap(x, y) }
+                .onFailure { message(it) }
+        }
+    }
+
+    /** Arrastre de un punto a otro de la pantalla (modo Toque). */
+    fun pointerSwipe(x1: Int, y1: Int, x2: Int, y2: Int) {
+        viewModelScope.launch {
+            runCatching { container.connection.swipe(x1, y1, x2, y2) }
+                .onFailure { message(it) }
+        }
+    }
+
+    /** Pulsación larga en un punto (modo Toque). */
+    fun pointerLongPress(x: Int, y: Int) {
+        viewModelScope.launch {
+            runCatching { container.connection.longPress(x, y) }
+                .onFailure { message(it) }
+        }
+    }
+
+    /** Repite una tecla de foco (modo Flechas). */
+    fun pointerDpad(code: String, steps: Int) {
+        viewModelScope.launch {
+            runCatching { container.connection.sendKeys(code, steps) }
                 .onFailure { message(it) }
         }
     }
@@ -510,6 +562,12 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         if (!container.connection.isConnected()) return
         runCatching { container.connection.readVolume() }
             .onSuccess { _volume.value = it }
+    }
+
+    private suspend fun refreshScreenSizeQuietly() {
+        if (!container.connection.isConnected()) return
+        runCatching { container.connection.screenSize() }
+            .onSuccess { _screen.value = it }
     }
 
     private suspend fun detectPlayersQuietly() {
