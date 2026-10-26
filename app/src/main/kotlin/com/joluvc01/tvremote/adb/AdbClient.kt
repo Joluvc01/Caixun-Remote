@@ -352,7 +352,12 @@ class AdbClient(
         }
 
         private fun writeAll(file: File, text: String) {
-            FileOutputStream(file).use { it.write(text.toByteArray(StandardCharsets.UTF_8)) }
+            FileOutputStream(file).use { out ->
+                out.write(text.toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                // La clave debe sobrevivir a un cierre brusco justo tras crearla.
+                runCatching { out.fd.sync() }
+            }
         }
     }
 }

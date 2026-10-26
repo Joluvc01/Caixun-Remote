@@ -11,7 +11,7 @@ private val Gray = Color(0xFF9AA0A6)
 fun statusText(state: ConnState): String = when (state) {
     ConnState.Disconnected -> "Sin conexión"
     ConnState.Connecting -> "Conectando…"
-    ConnState.WaitingApproval -> "Acepta el diálogo en la TV"
+    ConnState.WaitingApproval -> "Mira la TV: marca «Permitir siempre»"
     is ConnState.Connected -> buildString {
         append("Conectado · ").append(state.host).append(':').append(state.port)
         state.model?.let { append(" · ").append(it) }

@@ -9,20 +9,21 @@ protocolo está implementado a mano en Kotlin.
 
 - Paquete: `com.joluvc01.tvremote`
 - Nombre en el móvil: **Caixun Remote**
-- Versión: 2.4 (versionCode 6), minSdk 26, targetSdk 34
-- APK listo para instalar: `dist/caixun-remote-2.4.apk`
+- Versión: 2.5 (versionCode 7), minSdk 26, targetSdk 34
+- APK listo para instalar: `dist/caixun-remote-2.5.apk`
 - Interfaz: **Mando · Puntero · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
 
-> **Novedades 2.4:** pestaña **Puntero** con un touchpad de dos modos.
-> **Toque** mapea el pad a la pantalla de la TV y envía taps, arrastres y
-> pulsaciones largas; **Flechas** convierte los gestos en teclas de foco para
-> cualquier app de TV. Incluye el deslizador de volumen y la limpieza de apps
-> de la 2.3.
+> **Novedades 2.5:** la conexión ADB ya no se pierde al bloquear el móvil. Un
+> servicio en primer plano mantiene la sesión, la app **reconecta sola** si la
+> TV se reinicia o cambia de red y ofrece permitir la conexión en segundo plano
+> (exclusión del ahorro de energía). Además, al autorizar la clave la app avisa
+> de que hay que marcar **«Permitir siempre»**: si no se marca, la TV vuelve a
+> pedir permiso en cada reconexión. Incluye el touchpad y el volumen de la 2.4.
 >
-> Actualiza sobre la 2.3 sin desinstalar: se mantienen el mismo paquete y la
+> Actualiza sobre la 2.4 sin desinstalar: se mantienen el mismo paquete y la
 > misma clave de firma.
 
-> **Probado en la TV real (24/10/2026):** handshake en 192–313 ms, `echo`, modelo
+> **Probado en la TV real (24–26/10/2026):** handshake en 192–313 ms, `echo`, modelo
 > `Apollo Pro4K TV`, navegación, captura PNG y reproducción de un MP4 por HTTP
 > con `Range` (`bytes=48-` → `206`) usando el reproductor TCL integrado. La MAC
 > se lee con `ip link` porque `/sys/class/net` está bloqueado para el shell.
@@ -37,7 +38,12 @@ protocolo está implementado a mano en Kotlin.
 > y que `input keyevent` con varias teclas sí mueve el nivel real. En la 2.4 se
 > comprobó que ADB **no** puede mover ni dibujar el puntero del sistema (los
 > eventos inyectados no pasan por el `CursorInputMapper`): por eso el touchpad
-> usa toques absolutos o gestos de foco, nunca un cursor.
+> usa toques absolutos o gestos de foco, nunca un cursor; también se probaron en
+> el explorador de archivos el toque, el `swipe` de 250 ms y la pulsación larga
+> de 900 ms. En la 2.5 la conexión con el móvil bloqueado se resuelve con un
+> servicio en primer plano y reconexión automática; la clave del portátil
+> sobrevivió al standby de la TV, lo que confirma que el problema del re-registro
+> está en la autorización de una sola sesión (casilla «Permitir siempre»).
 
 ---
 
@@ -63,12 +69,12 @@ indica; también se puede instalar VLC en la TV.
 
 ### Opción A — desde el APK
 
-1. Copia `dist/caixun-remote-2.4.apk` al móvil (cable, nube o servidor local).
+1. Copia `dist/caixun-remote-2.5.apk` al móvil (cable, nube o servidor local).
    Por ejemplo, desde el portátil:
    ```bash
    cd ~/Projects/tv_remote_adb/dist
    python3 -m http.server 8000 --bind 0.0.0.0
-   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.4.apk
+   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.5.apk
    ```
 2. Abre el APK y permite «instalar apps de origen desconocido» cuando lo pida.
 3. Abre **Caixun Remote**.
@@ -92,7 +98,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 84 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
+./gradlew testDebugUnitTest      # 86 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -218,6 +224,30 @@ gesto es un comando ADB (~0,2–0,5 s), así que un arrastre continuo con cursor
 en vivo no sería fluido. Por eso el modo Toque usa la posición absoluta. El
 navegador TCL responde de forma irregular a los toques sintéticos; para él (y
 para el launcher) es más fiable el modo **Flechas**.
+
+### Conexión con el móvil bloqueado
+
+Android suspende o mata las apps en segundo plano y puede dormir la radio
+Wi-Fi; al bloquear el móvil, el socket ADB se cerraba y había que pulsar
+**Conectar** otra vez. Desde la 2.5, al conectar se arranca un servicio en
+primer plano (notificación «Caixun Remote») que:
+
+- mantiene la sesión y la radio Wi-Fi activas mientras el móvil está bloqueado;
+- comprueba la conexión cada 20 s (cada 2 min con la pantalla apagada) y
+  **reconecta sola** si la TV se reinicia, cambia de red o cierra el socket
+  (espera creciente hasta 60 s);
+- se detiene al pulsar **Desconectar**, en la app o en la notificación.
+
+Se puede desactivar en **Ajustes → Mantener la conexión al bloquear el móvil**.
+Para máxima fiabilidad, **Ajustes → Permitir conexión en segundo plano** abre el
+diálogo de Android para excluir la app del ahorro de energía (sin eso, en reposo
+el sistema puede cortar la red aunque el servicio siga vivo).
+
+> Si la TV vuelve a pedir autorización en cada reconexión, es que no se marcó
+> **«Permitir siempre»** en su diálogo. Con esa casilla marcada la clave queda en
+> el `adb_keys` de la TV y no se vuelve a preguntar. La app muestra un aviso
+> mientras espera la autorización y la huella de la clave en Ajustes (debe ser
+> siempre la misma).
 
 ---
 
@@ -445,6 +475,9 @@ crea un `.txt` con el histórico. Antes de registrar, `LogRedactor` sustituye:
 | El touchpad no reacciona | La app de la TV ignora los toques sintéticos (launcher, SmartTube, navegador TCL) | Cambiar a **Flechas** en la pestaña **Puntero**; el modo Toque solo sirve en apps táctiles |
 | El touchpad está bloqueado y pone «No sé el tamaño» | No se ha leído `wm size` | Pulsar el botón de refrescar o **Leer pantalla**; comprobar que la TV responde a `wm size` |
 | El toque cae desviado | La TV cambió de resolución o de zoom | Refrescar el tamaño de pantalla y volver a probar |
+| Al bloquear el móvil se pierde la conexión | Android suspende la app o duerme la radio Wi-Fi | Activar «Mantener la conexión al bloquear» y «Permitir conexión en segundo plano»; la app reconecta sola (≤2 min en reposo, al instante con el siguiente comando) |
+| La TV pide autorización en cada conexión | La clave solo se autorizó para esa sesión (sin «Permitir siempre») | Marcar **«Permitir siempre»** en el diálogo de la TV y pulsar Permitir; la huella de Ajustes debe seguir siendo la misma |
+| Aparece una notificación «Caixun Remote» | Servicio en primer plano que mantiene la sesión | Es normal; desaparece al desconectar o al desactivar «Mantener la conexión al bloquear» |
 | «No pude encender la TV» | Falta la MAC o la TV no admite WoL | Leer la MAC; activar WoL en la TV; probar el modo **Power** |
 | La TV no abre el archivo | No hay reproductor compatible o el intent falla | Elegir VLC en el desplegable o instalar VLC en la TV |
 | El vídeo se corta al apagar la pantalla | Servicio detenido por el sistema | Mantener la notificación de emisión activa; comprobar que la app no está restringida en batería |
@@ -511,6 +544,7 @@ tv_remote_adb/
 │       │   │   │   ├── TvScreen.kt         # tamaño lógico de pantalla y parser de wm size
 │       │   │   │   ├── SoundProfile.kt     # perfiles Estable/Cine/Original
 │       │   │   │   ├── TvPower.kt          # encender/apagar (WoL + keyevents)
+│       │   │   │   ├── RemoteSessionService.kt # FGS que mantiene y recupera la sesión
 │       │   │   │   └── WakeOnLan.kt        # magic packet
 │       │   │   ├── media/
 │       │   │   │   ├── MediaStreamServer.kt # HTTP con Range y un solo token activo
@@ -527,10 +561,10 @@ tv_remote_adb/
 │       │   │   ├── SettingsStore.kt
 │       │   │   └── TvRemoteApp.kt
 │       │   └── res/                        # tema, icono, reglas de backup y file_paths
-│       └── test/kotlin/…                   # 84 tests JVM
+│       └── test/kotlin/…                   # 86 tests JVM
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 ├── gradle/wrapper/                    # Gradle 8.9
-├── dist/caixun-remote-2.4.apk         # APK listo para instalar
+├── dist/caixun-remote-2.5.apk         # APK listo para instalar
 ├── docs/PROTOCOLO-ADB.md              # detalle del protocolo, AUTH y streaming
 ├── test/                              # herramientas de diagnóstico usadas
 └── README.md
@@ -546,6 +580,10 @@ tv_remote_adb/
   no reconecta (repetición al mantener). Hace un `echo` de salud cada 15 s, lee
   la MAC, detecta reproductores, lee/ajusta el volumen y lee el tamaño de
   pantalla para el touchpad.
+- **`RemoteSessionService.kt`**: servicio en primer plano que mantiene el
+  proceso y la radio Wi-Fi despiertos, copia el estado a la notificación y
+  reintenta la conexión con espera creciente (5 s → 60 s). Se para al
+  desconectar o al desactivar «Mantener la conexión al bloquear».
 - **`TvDiscovery.kt`**: barrido concurrente de la subred /24 con `Socket.connect`
   al puerto ADB (48 conexiones a la vez, 180 ms por host).
 - **`SoundProfile.kt`**: comandos `settings put global` para Estable, Cine y
@@ -564,11 +602,14 @@ tv_remote_adb/
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 84 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 86 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
   magic inválido.
+- `AdbKeyPersistenceTest`: la clave RSA se recarga idéntica desde el disco (la
+  TV no vuelve a pedir permiso si no cambia la huella) y se crea el directorio
+  si falta.
 - `HttpRangeTest`: rangos cerrados, abiertos, sufijo, recorte, 416 y tamaño
   desconocido.
 - `NetInfoTest`: parseo de la salida real de `ip link` / `ip -o -4 addr` de esta
@@ -663,4 +704,10 @@ multimedia) está en [`docs/PROTOCOLO-ADB.md`](docs/PROTOCOLO-ADB.md).
 - **Puerto del stream**: en **Ajustes → Multimedia**, o `streamPort` en
   `SettingsStore.kt`.
 - **Añadir un reproductor conocido**: en `TvConnection.detectPlayers()`.
-- **Cambiar el intervalo del health check**: el `15_000` de `MainViewModel.kt`.
+- **Cambiar el intervalo del health check**: el `15_000` de `MainViewModel.kt`
+  y el `HEALTH_MS` (20 s) de `adb/RemoteSessionService.kt`.
+- **Cambiar la reconexión automática**: `reconnectLoop()` en
+  `adb/RemoteSessionService.kt` (espera inicial 5 s, tope 60 s; `HEALTH_MS` y
+  `SCREEN_OFF_MS` para la frecuencia de comprobación).
+- **Desactivar el servicio en primer plano**: `keepSession` en `SettingsStore.kt`
+  (por defecto `true`) o el interruptor de Ajustes.

@@ -2,11 +2,14 @@ package com.joluvc01.tvremote
 
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.joluvc01.tvremote.adb.ConnState
+import com.joluvc01.tvremote.adb.RemoteSessionService
 import com.joluvc01.tvremote.adb.ScreenSize
 import com.joluvc01.tvremote.adb.SoundProfile
 import com.joluvc01.tvremote.adb.TvDiscovery
@@ -85,6 +88,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             if (!s.autoConnect) return@launch
             runCatching {
                 container.connection.ensureConnected(s.host, s.port, 120_000, quiet = true)
+                startSession()
                 detectPlayersQuietly()
                 learnMacQuietly()
                 refreshVolumeQuietly()
@@ -105,6 +109,9 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             if (targetHost != s.host || targetPort != s.port) {
                 container.settings.update { it.copy(host = targetHost, port = targetPort) }
             }
+            // El servicio arranca en cuanto hay sesión: si el móvil se bloquea
+            // mientras se leen volumen o pantalla, la conexión ya está protegida.
+            startSession()
             detectPlayersQuietly()
             learnMacQuietly()
             refreshVolumeQuietly()
@@ -115,6 +122,7 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
 
     fun disconnect() {
         viewModelScope.launch {
+            RemoteSessionService.stop(app)
             runCatching { container.connection.disconnect() }
             _volume.value = null
             _screen.value = null
@@ -136,6 +144,34 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
 
     fun setAutoConnect(enabled: Boolean) {
         container.settings.update { it.copy(autoConnect = enabled) }
+    }
+
+    /** Servicio en primer plano: mantiene el ADB vivo con el móvil bloqueado. */
+    fun setKeepSession(enabled: Boolean) {
+        container.settings.update { it.copy(keepSession = enabled) }
+        if (!enabled) {
+            RemoteSessionService.stop(app)
+        } else if (container.connection.isConnected()) {
+            RemoteSessionService.start(app)
+        }
+    }
+
+    /**
+     * Pide a Android que excluya la app del ahorro de energía. Sin esto, en
+     * reposo puede cortar la red y el socket ADB aunque haya un servicio.
+     */
+    fun requestBatteryExemption() {
+        val power = app.getSystemService(PowerManager::class.java)
+        if (power?.isIgnoringBatteryOptimizations(app.packageName) == true) {
+            message("Android ya permite la conexión en segundo plano")
+            return
+        }
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${app.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { app.startActivity(intent) }
+            .onFailure { message("No pude abrir el ajuste de batería") }
     }
 
     /** Barrido de la subred local buscando el puerto ADB. */
@@ -545,6 +581,12 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     private suspend fun ensureConnected() {
         val s = settings.value
         container.connection.ensureConnected(s.host, s.port, 120_000, quiet = false)
+        if (container.connection.isConnected()) startSession()
+    }
+
+    /** Arranca el servicio que mantiene la conexión si el usuario lo quiere. */
+    private fun startSession() {
+        if (settings.value.keepSession) RemoteSessionService.start(app)
     }
 
     /** Paquete de SmartTube instalado en la TV (stable, beta o fork). */

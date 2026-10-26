@@ -12,6 +12,8 @@ data class AppSettings(
     /** "sleep" usa KEYCODE_SLEEP; "toggle" usa KEYCODE_POWER. */
     val powerMode: String = "sleep",
     val autoConnect: Boolean = true,
+    /** Mantiene la conexión ADB viva con el móvil bloqueado (servicio en primer plano). */
+    val keepSession: Boolean = true,
     /** 0 = elegir un puerto libre automáticamente. */
     val streamPort: Int = 8080,
     /** Vacío = reproductor automático (intent genérico). */
@@ -49,6 +51,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_WOL, updated.wolEnabled)
             .putString(KEY_POWER_MODE, updated.powerMode)
             .putBoolean(KEY_AUTO_CONNECT, updated.autoConnect)
+            .putBoolean(KEY_KEEP_SESSION, updated.keepSession)
             .putInt(KEY_STREAM_PORT, updated.streamPort)
             .putString(KEY_PLAYER, updated.playerPackage)
             .putString(KEY_SOUND_PROFILE, updated.soundProfile)
@@ -64,6 +67,7 @@ class SettingsStore(context: Context) {
             wolEnabled = prefs.getBoolean(KEY_WOL, true),
             powerMode = prefs.getString(KEY_POWER_MODE, "sleep").orEmpty(),
             autoConnect = prefs.getBoolean(KEY_AUTO_CONNECT, true),
+            keepSession = prefs.getBoolean(KEY_KEEP_SESSION, true),
             streamPort = prefs.getInt(KEY_STREAM_PORT, 8080),
             playerPackage = prefs.getString(KEY_PLAYER, "").orEmpty(),
             soundProfile = prefs.getString(KEY_SOUND_PROFILE, SoundProfile.STABLE).orEmpty(),
@@ -77,6 +81,7 @@ class SettingsStore(context: Context) {
         const val KEY_WOL = "wol"
         const val KEY_POWER_MODE = "power_mode"
         const val KEY_AUTO_CONNECT = "auto_connect"
+        const val KEY_KEEP_SESSION = "keep_session"
         const val KEY_STREAM_PORT = "stream_port"
         const val KEY_PLAYER = "player"
         const val KEY_SOUND_PROFILE = "sound_profile"

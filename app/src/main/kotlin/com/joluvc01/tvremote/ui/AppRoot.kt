@@ -2,15 +2,19 @@ package com.joluvc01.tvremote.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,6 +25,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -34,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.joluvc01.tvremote.MainViewModel
 import com.joluvc01.tvremote.R
@@ -67,35 +73,38 @@ fun AppRoot(vm: MainViewModel) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Caixun Remote", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = statusText(conn),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = statusColor(conn),
-                            maxLines = 1,
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (conn is ConnState.Connected) vm.disconnect() else vm.connect()
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (conn is ConnState.Connected) Icons.Default.Close
-                            else Icons.Default.Refresh,
-                            contentDescription = if (conn is ConnState.Connected) "Desconectar" else "Conectar",
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Caixun Remote", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = statusText(conn),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor(conn),
+                                maxLines = 1,
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                if (conn is ConnState.Connected) vm.disconnect() else vm.connect()
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (conn is ConnState.Connected) Icons.Default.Close
+                                else Icons.Default.Refresh,
+                                contentDescription = if (conn is ConnState.Connected) "Desconectar" else "Conectar",
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                )
+                if (conn is ConnState.WaitingApproval) ApprovalBanner()
+            }
         },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -191,6 +200,8 @@ fun AppRoot(vm: MainViewModel) {
                     onConnect = { vm.connect() },
                     onDisconnect = vm::disconnect,
                     onAutoConnect = vm::setAutoConnect,
+                    onKeepSession = vm::setKeepSession,
+                    onBatteryExemption = vm::requestBatteryExemption,
                     onDiscover = vm::discoverTvs,
                     onUseDiscovered = vm::useDiscovered,
                     onClearDiscovered = vm::clearDiscovered,
@@ -229,5 +240,35 @@ fun AppRoot(vm: MainViewModel) {
             onSave = vm::saveScreenshot,
             onShare = vm::shareScreenshot,
         )
+    }
+}
+
+/**
+ * Aviso mientras la TV espera autorización. El detalle importante es marcar
+ * «Permitir siempre»: si no, la clave solo vale para esa sesión y la TV vuelve
+ * a pedir permiso en cada reconexión.
+ */
+@Composable
+private fun ApprovalBanner() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Warning, contentDescription = null)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Autoriza el mando en la TV", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Marca «Permitir siempre» y luego pulsa Permitir. " +
+                        "Así la TV no volverá a pedírtelo al reconectar.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
     }
 }

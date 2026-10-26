@@ -72,6 +72,13 @@ TV → host   CNXN
 Si el usuario pulsa **Cancelar**, la TV no responde y el socket acaba en
 timeout; el cliente lo traduce a «la TV rechazó la clave».
 
+La casilla **«Permitir siempre»** no es opcional si se quiere evitar el diálogo:
+sin marcarla, la TV no actualiza su `adb_keys` y la autorización vale solo para
+esa sesión. Al reconectar (o cuando el adbd de la TV se reinicia) vuelve a pedir
+permiso aunque el móvil use exactamente la misma clave. La app guarda el par RSA
+en `files/keys/` del móvil y muestra su huella en Ajustes para detectar si
+alguna vez cambia.
+
 ### 2.3 Los valores de `AUTH` están desplazados +1… pero no se fijan
 
 En AOSP: `TOKEN=0`, `SIGNATURE=1`, `RSAPUBLICKEY=2`.

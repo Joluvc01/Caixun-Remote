@@ -67,6 +67,8 @@ fun SettingsScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onAutoConnect: (Boolean) -> Unit,
+    onKeepSession: (Boolean) -> Unit,
+    onBatteryExemption: () -> Unit,
     onDiscover: () -> Unit,
     onUseDiscovered: (String) -> Unit,
     onClearDiscovered: () -> Unit,
@@ -148,6 +150,27 @@ fun SettingsScreen(
                 Text("Conectar al abrir la app", style = MaterialTheme.typography.bodySmall)
             }
 
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = settings.keepSession, onCheckedChange = onKeepSession)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Mantener la conexión al bloquear el móvil",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            if (settings.keepSession) {
+                Text(
+                    "Android puede cortar la red en reposo. La app reconecta sola, pero " +
+                        "para que no se caiga conviene permitirle funcionar en segundo plano.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = onBatteryExemption) {
+                    Text("Permitir conexión en segundo plano")
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { onSaveConnection(host, portText.toIntOrNull() ?: settings.port) },
@@ -192,6 +215,13 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            Text(
+                "Si la TV vuelve a pedir permiso al reconectar, marca «Permitir siempre» " +
+                    "en su diálogo. La huella de arriba debe ser siempre la misma.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             TextButton(
                 onClick = { showReset = true },

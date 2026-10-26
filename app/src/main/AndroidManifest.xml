@@ -6,11 +6,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <!-- Servicio en primer plano que mantiene el streaming al apagar la pantalla. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Opcional: que Android no corte la conexión ADB con el móvil en reposo. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:name=".TvRemoteApp"
@@ -69,6 +74,12 @@
             android:name=".media.MediaStreamService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Mantiene la conexión ADB con el móvil bloqueado y la recupera sola. -->
+        <service
+            android:name=".adb.RemoteSessionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Comparte capturas desde la caché sin exponer el resto de archivos. -->
         <provider

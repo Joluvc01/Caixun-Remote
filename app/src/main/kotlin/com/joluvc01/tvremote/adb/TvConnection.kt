@@ -318,6 +318,7 @@ class TvConnection(
         }.also {
             keyPair = it
             _fingerprint.value = AdbClient.fingerprint(it)
+            log("Clave ADB: ${_fingerprint.value}")
         }
 
         val c = AdbClient(host, port, kp)
