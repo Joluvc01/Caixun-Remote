@@ -166,64 +166,6 @@ class TvConnection(
             ?.lowercase()
     }
 
-    /** Volumen actual del stream de música (`STREAM_MUSIC`). */
-    suspend fun readVolume(): VolumeState? {
-        val output = runCatching {
-            executeText("cmd media_session volume --stream 3 --get 2>/dev/null", 8_000)
-        }.getOrDefault("")
-        return VolumeReader.parse(output)
-    }
-
-    /**
-     * Lleva el volumen de música a [level].
-     *
-     * El shell de la TV no puede fijarlo de golpe: `cmd media_session volume
-     * --set` acaba en un `SecurityException` (falta `AUDIO_MEDIA_VOLUME`), y
-     * escribir `settings put system volume_music_speaker` no cambia el audio
-     * real. Por eso se envían las pulsaciones de volumen que faltan en un solo
-     * comando (`input keyevent` acepta varias teclas).
-     */
-    suspend fun setVolume(level: Int): VolumeState? {
-        val current = readVolume() ?: return null
-        val target = level.coerceIn(0, current.max)
-        val delta = target - current.level
-        if (delta != 0) {
-            val key = if (delta > 0) "KEYCODE_VOLUME_UP" else "KEYCODE_VOLUME_DOWN"
-            val steps = minOf(kotlin.math.abs(delta), MAX_VOLUME_STEPS)
-            val keys = List(steps) { key }.joinToString(" ")
-            execute("input keyevent $keys", 30_000)
-        }
-        return readVolume() ?: VolumeState(target, current.max)
-    }
-
-    /** Tamaño lógico de la pantalla, que es el que usan los comandos `input`. */
-    suspend fun screenSize(): ScreenSize? {
-        val output = runCatching { executeText("wm size 2>/dev/null", 6_000) }.getOrDefault("")
-        return ScreenSizeReader.parse(output)
-    }
-
-    /** Pulsa en una coordenada de la pantalla de la TV. */
-    suspend fun tap(x: Int, y: Int) {
-        execute("input tap $x $y", 8_000)
-    }
-
-    /** Arrastra o desliza de un punto a otro. */
-    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 250) {
-        val duration = durationMs.coerceIn(50, 5_000)
-        execute("input swipe $x1 $y1 $x2 $y2 $duration", 10_000)
-    }
-
-    /** Mantiene pulsado un punto (pulsación larga). */
-    suspend fun longPress(x: Int, y: Int) {
-        execute("input swipe $x $y $x $y 900", 10_000)
-    }
-
-    /** Repite una tecla [times] veces en un solo comando. */
-    suspend fun sendKeys(code: String, times: Int) {
-        val count = times.coerceIn(1, 8)
-        execute("input keyevent " + List(count) { code }.joinToString(" "), 8_000)
-    }
-
     /** Apps de la TV que pueden abrir un vídeo/audio por intent. */
     suspend fun detectPlayers(): List<TvPlayer> {
         val installed = executeText("pm list packages", 12_000)
@@ -384,6 +326,3 @@ class TvConnection(
     private fun msg(e: Throwable): String =
         e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 }
-
-/** Tope de pulsaciones por ajuste: ningún mando sano necesita más. */
-private const val MAX_VOLUME_STEPS = 100

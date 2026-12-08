@@ -10,11 +10,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.joluvc01.tvremote.adb.ConnState
 import com.joluvc01.tvremote.adb.RemoteSessionService
-import com.joluvc01.tvremote.adb.ScreenSize
 import com.joluvc01.tvremote.adb.SoundProfile
 import com.joluvc01.tvremote.adb.TvDiscovery
 import com.joluvc01.tvremote.adb.TvPlayer
-import com.joluvc01.tvremote.adb.VolumeState
 import com.joluvc01.tvremote.media.MediaItem
 import com.joluvc01.tvremote.util.Net
 import com.joluvc01.tvremote.util.Shell
@@ -45,20 +43,11 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
     val log: StateFlow<List<String>> = container.connection.log
     val fingerprint: StateFlow<String> = container.connection.fingerprint
     val mediaItems: StateFlow<List<MediaItem>> = container.media.items
-    val macros: StateFlow<List<Macro>> = container.macros.macros
     val playback: StateFlow<com.joluvc01.tvremote.media.PlaybackManager.Playback?> =
         container.playback.state
 
     private val _players = MutableStateFlow<List<TvPlayer>>(emptyList())
     val players: StateFlow<List<TvPlayer>> = _players.asStateFlow()
-
-    /** Volumen de la TV; `null` mientras no se conozca (sin conexión). */
-    private val _volume = MutableStateFlow<VolumeState?>(null)
-    val volume: StateFlow<VolumeState?> = _volume.asStateFlow()
-
-    /** Pantalla lógica de la TV, para traducir el touchpad a coordenadas. */
-    private val _screen = MutableStateFlow<ScreenSize?>(null)
-    val screen: StateFlow<ScreenSize?> = _screen.asStateFlow()
 
     private val _discovered = MutableStateFlow<List<String>>(emptyList())
     val discovered: StateFlow<List<String>> = _discovered.asStateFlow()
@@ -91,8 +80,6 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
                 startSession()
                 detectPlayersQuietly()
                 learnMacQuietly()
-                refreshVolumeQuietly()
-                refreshScreenSizeQuietly()
             }
         }
     }
@@ -110,12 +97,10 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
                 container.settings.update { it.copy(host = targetHost, port = targetPort) }
             }
             // El servicio arranca en cuanto hay sesión: si el móvil se bloquea
-            // mientras se leen volumen o pantalla, la conexión ya está protegida.
+            // mientras se detectan reproductores, la conexión ya está protegida.
             startSession()
             detectPlayersQuietly()
             learnMacQuietly()
-            refreshVolumeQuietly()
-            refreshScreenSizeQuietly()
             message("Conectado a $targetHost:$targetPort")
         }
     }
@@ -124,8 +109,6 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         viewModelScope.launch {
             RemoteSessionService.stop(app)
             runCatching { container.connection.disconnect() }
-            _volume.value = null
-            _screen.value = null
             message("Desconectado")
         }
     }
@@ -208,8 +191,6 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         viewModelScope.launch {
             runCatching { container.connection.execute("input keyevent $code", 6_000) }
                 .onFailure { message(it) }
-            // Los botones de volumen también mueven el deslizador.
-            if (code.startsWith("KEYCODE_VOLUME_")) refreshVolumeQuietly()
         }
     }
 
@@ -220,85 +201,13 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         }
     }
 
+    /** Envía texto al campo enfocado en la TV. */
     fun sendText(text: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
             runCatching {
                 container.connection.execute("input text " + Shell.inputText(text), 8_000)
             }.onFailure { message(it) }
-        }
-    }
-
-    fun refreshVolume() {
-        viewModelScope.launch {
-            if (!container.connection.isConnected()) {
-                message("Conecta la TV para leer el volumen")
-                return@launch
-            }
-            refreshVolumeQuietly()
-            if (_volume.value == null) message("No pude leer el volumen de la TV")
-        }
-    }
-
-    /**
-     * Ajusta el volumen de la TV. La UI ya movió el deslizador; aquí se manda a
-     * la TV la diferencia respecto al nivel actual.
-     */
-    fun setVolume(level: Int) {
-        viewModelScope.launch {
-            runCatching { container.connection.setVolume(level) }
-                .onSuccess { state ->
-                    if (state == null) {
-                        message("No pude cambiar el volumen de la TV")
-                    } else {
-                        _volume.value = state
-                    }
-                }
-                .onFailure { message(it) }
-        }
-    }
-
-    /** Lee el tamaño lógico de la pantalla (lo usa el touchpad). */
-    fun refreshScreenSize() {
-        viewModelScope.launch {
-            if (!container.connection.isConnected()) {
-                message("Conecta la TV para leer la pantalla")
-                return@launch
-            }
-            refreshScreenSizeQuietly()
-            if (_screen.value == null) message("No pude leer el tamaño de la pantalla")
-        }
-    }
-
-    /** Toque absoluto en coordenadas de la pantalla de la TV (modo Toque). */
-    fun pointerTap(x: Int, y: Int) {
-        viewModelScope.launch {
-            runCatching { container.connection.tap(x, y) }
-                .onFailure { message(it) }
-        }
-    }
-
-    /** Arrastre de un punto a otro de la pantalla (modo Toque). */
-    fun pointerSwipe(x1: Int, y1: Int, x2: Int, y2: Int) {
-        viewModelScope.launch {
-            runCatching { container.connection.swipe(x1, y1, x2, y2) }
-                .onFailure { message(it) }
-        }
-    }
-
-    /** Pulsación larga en un punto (modo Toque). */
-    fun pointerLongPress(x: Int, y: Int) {
-        viewModelScope.launch {
-            runCatching { container.connection.longPress(x, y) }
-                .onFailure { message(it) }
-        }
-    }
-
-    /** Repite una tecla de foco (modo Flechas). */
-    fun pointerDpad(code: String, steps: Int) {
-        viewModelScope.launch {
-            runCatching { container.connection.sendKeys(code, steps) }
-                .onFailure { message(it) }
         }
     }
 
@@ -461,53 +370,6 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
         }
     }
 
-    // ---------------------------------------------------------------- macros
-
-    fun runMacro(macro: Macro) {
-        if (macro.commands.isEmpty()) {
-            message("La macro «${macro.name}» no tiene comandos")
-            return
-        }
-        launchBusy {
-            ensureConnected()
-            macro.commands.forEach {
-                container.connection.execute(it, 10_000)
-            }
-            message("Macro ejecutada: ${macro.name}")
-        }
-    }
-
-    fun saveMacro(id: String?, name: String, commandsText: String) {
-        val cleanName = name.trim()
-        val commands = MacroCodec.parseCommands(commandsText)
-        if (cleanName.isBlank()) {
-            message("Ponle un nombre a la macro")
-            return
-        }
-        if (commands.isEmpty()) {
-            message("La macro no tiene comandos")
-            return
-        }
-        container.macros.save(
-            Macro(
-                id = id ?: container.macros.newId(),
-                name = cleanName,
-                commands = commands,
-            )
-        )
-        message("Macro guardada: $cleanName")
-    }
-
-    fun deleteMacro(id: String) {
-        container.macros.remove(id)
-        message("Macro eliminada")
-    }
-
-    fun restoreMacros() {
-        container.macros.restoreDefaults()
-        message("Macros de ejemplo restauradas")
-    }
-
     // ------------------------------------------------------------- compartir
 
     /**
@@ -598,18 +460,6 @@ class MainViewModel(private val app: TvRemoteApp) : ViewModel() {
             .toSet()
         return SMARTTUBE_PACKAGES.firstOrNull { it in installed }
             ?: throw IOException("SmartTube no está instalado en la TV")
-    }
-
-    private suspend fun refreshVolumeQuietly() {
-        if (!container.connection.isConnected()) return
-        runCatching { container.connection.readVolume() }
-            .onSuccess { _volume.value = it }
-    }
-
-    private suspend fun refreshScreenSizeQuietly() {
-        if (!container.connection.isConnected()) return
-        runCatching { container.connection.screenSize() }
-            .onSuccess { _screen.value = it }
     }
 
     private suspend fun detectPlayersQuietly() {

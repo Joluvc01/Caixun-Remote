@@ -9,24 +9,25 @@ protocolo está implementado a mano en Kotlin.
 
 - Paquete: `com.joluvc01.tvremote`
 - Nombre en el móvil: **Caixun Remote**
-- Versión: 2.6 (versionCode 8), minSdk 26, targetSdk 34
-- APK listo para instalar: `dist/caixun-remote-2.6.apk`
-- Interfaz: **Mando · Puntero · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
+- Versión: 1.0 beta (versionCode 13), minSdk 26, targetSdk 34
+- APK listo para instalar: `dist/caixun-remote-1.0-beta.apk`
+- Interfaz: **Mando · Escribir · Multimedia · Ajustes** (Kotlin + Jetpack Compose Material 3)
 
-> **Novedades 2.6:** corregido el **formato de la clave pública ADB**. La app
-> enviaba el DER X.509 binario; la TV lo aceptaba para la sesión actual pero
-> guardaba bytes inválidos en su `adb_keys` (de ahí el `Invalid base64 key` del
-> log). Por eso volvía a pedir la clave RSA en cada conexión aunque se marcara
-> «Permitir siempre». Ahora envía la estructura `RSAPublicKey` en base64, que es
-> la que adbd guarda y vuelve a leer. La huella de Ajustes usa el mismo MD5 que
-> muestra el diálogo de la TV.
+> **Primera beta 1.0:** las versiones 2.x fueron la fase alfa. La beta estrena
+> interfaz simplificada: **Mando** muestra la cruceta arriba, después
+> **Encender/Apagar** y por último los botones de acción (Atrás, Inicio, Apps,
+> Entradas, Vol ±, Silencio, TV), con **Captura** al final. Se elimina la
+> pestaña **Puntero** y todo su soporte (touchpad, `wm size`, toques y gestos),
+> el **deslizador de volumen** y las **macros**. La nueva pestaña **Escribir**
+> envía texto a la TV con `input text`. El resto de funciones (conexión,
+> multimedia, sonido, capturas y diagnóstico) se mantiene.
 >
-> **Novedades 2.5:** la conexión ADB ya no se pierde al bloquear el móvil. Un
-> servicio en primer plano mantiene la sesión, la app **reconecta sola** si la
-> TV se reinicia o cambia de red y ofrece permitir la conexión en segundo plano
-> (exclusión del ahorro de energía). Incluye el touchpad y el volumen de la 2.4.
+> **Historial alfa (2.x):** la clave pública ADB se envía como
+> `RSAPublicKey` en base64, el formato que adbd guarda; así la TV deja de pedir
+> permiso en cada conexión. La huella de Ajustes usa el mismo MD5 que el diálogo
+> de la TV.
 >
-> Actualiza sobre la 2.5 sin desinstalar: se mantienen el mismo paquete y la
+> Actualiza sobre cualquier versión anterior sin desinstalar: mismo paquete y
 > misma clave de firma.
 
 > **Probado en la TV real (24–26/10/2026):** handshake en 192–313 ms, `echo`, modelo
@@ -77,12 +78,12 @@ indica; también se puede instalar VLC en la TV.
 
 ### Opción A — desde el APK
 
-1. Copia `dist/caixun-remote-2.6.apk` al móvil (cable, nube o servidor local).
+1. Copia `dist/caixun-remote-1.0-beta.apk` al móvil (cable, nube o servidor local).
    Por ejemplo, desde el portátil:
    ```bash
    cd ~/Projects/tv_remote_adb/dist
    python3 -m http.server 8000 --bind 0.0.0.0
-   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-2.6.apk
+   # en el móvil: http://<IP-del-portatil>:8000/caixun-remote-1.0-beta.apk
    ```
 2. Abre el APK y permite «instalar apps de origen desconocido» cuando lo pida.
 3. Abre **Caixun Remote**.
@@ -106,7 +107,7 @@ Comandos útiles:
 
 ```bash
 ./gradlew assembleDebug          # compila el APK
-./gradlew testDebugUnitTest      # 89 tests JVM (protocolo, Range, MAC, YouTube, ajustes, macros…)
+./gradlew testDebugUnitTest      # 68 tests JVM (protocolo, Range, MAC, YouTube, ajustes…)
 ./gradlew lintDebug              # análisis estático
 ```
 
@@ -114,10 +115,9 @@ Comandos útiles:
 
 ## 3. Primer uso
 
-1. Abre la pestaña **Mando** (o **Ajustes**) y escribe la IP de la TV
-   (`192.168.1.17:5555`); pulsa **Conectar**. Si no la sabes, en **Ajustes →
-   Conexión** pulsa **Buscar TV en la red**: barre la subred local buscando el
-   puerto ADB.
+1. Abre **Ajustes → Conexión**, escribe la IP de la TV
+   (`192.168.1.17:5555`) y pulsa **Conectar**. Si no la sabes, pulsa **Buscar
+   TV en la red**: barre la subred local buscando el puerto ADB.
 2. En la TV aparece **«¿Permitir depuración por USB?»** con la huella de la
    clave del móvil.
 3. Marca **«Permitir siempre desde esta computadora»** y pulsa **Permitir**.
@@ -143,95 +143,43 @@ móvil.
 
 ---
 
-## 4. Qué hace cada botón (pestañas Mando y Puntero)
+## 4. Qué hace cada botón (pestañas Mando y Escribir)
+
+En la pestaña **Mando**, de arriba abajo: la **cruceta**, los botones de
+**energía** y los botones de **acción**.
 
 | Zona | Botón | Comando ADB |
 |---|---|---|
 | Conexión | Conectar / Reconectar | handshake + `CNXN` |
 | Cruceta | Arriba / Abajo / Izquierda / Derecha | `KEYCODE_DPAD_*` (mantener: disparo inmediato, otro a los 450 ms y luego cada 280 ms) |
 | Cruceta | OK | `KEYCODE_DPAD_CENTER` |
-| Navegación | Atrás | `KEYCODE_BACK` |
-| Navegación | Inicio | `KEYCODE_HOME` |
-| Navegación | Apps | `KEYCODE_APP_SWITCH` |
-| Navegación | Entradas | `KEYCODE_TV_INPUT` |
-| Volumen | Vol + / Vol − | `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` |
-| Volumen | Silencio | `KEYCODE_VOLUME_MUTE` |
-| Volumen | deslizador | lee el nivel con `cmd media_session volume --stream 3 --get` y envía las pulsaciones que faltan |
-| Navegación | TV | `KEYCODE_TV` |
-| Multimedia | ⏮ ⏪ ⏯ ⏩ ⏭ | `KEYCODE_MEDIA_PREVIOUS`, `REWIND`, `PLAY_PAUSE`, `FAST_FORWARD`, `NEXT` |
 | Energía | Encender | `KEYCODE_WAKEUP` o Wake-on-LAN (ver §7) |
 | Energía | Apagar | `KEYCODE_SLEEP` (por defecto) o `KEYCODE_POWER` |
+| Acción | Atrás | `KEYCODE_BACK` |
+| Acción | Inicio | `KEYCODE_HOME` |
+| Acción | Apps | `KEYCODE_APP_SWITCH` |
+| Acción | Entradas | `KEYCODE_TV_INPUT` |
+| Acción | Vol + / Vol − | `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` |
+| Acción | Silencio | `KEYCODE_VOLUME_MUTE` |
+| Acción | TV | `KEYCODE_TV` |
 | Captura | Captura | `screencap -p`; se muestra, se guarda o se comparte |
-| Macros | botones de macro | secuencia de comandos ADB definida por el usuario |
-| Texto | campo + Enviar | `input text …` (limpia el campo al enviar) |
+| Multimedia | Reproducir / Detener | publica el archivo por HTTP y lo abre en la TV por intent; **Detener emisión** corta el servidor |
+| Escritura | campo + Enviar | `input text …` (limpia el campo al enviar) |
 
 Mantener pulsada la cruceta repite la tecla. Esa repetición usa
 un envío «sin reconexión»: si la TV se ha caído, deja de enviar en lugar de
 encadenar handshakes.
 
-### Deslizador de volumen
+### Escribir texto
 
-La tarjeta **VOLUMEN** muestra el nivel real de la TV y lo cambia al soltar el
-deslizador. Para leerlo se usa:
-
-```
-cmd media_session volume --stream 3 --get
-```
-
-La TV responde `volume is 18 in range [0..100]`. Fijarlo de golpe **no** es
-posible sin root: `cmd media_session volume --stream 3 --set 40` lanza
-`SecurityException: … not allowed to perform AUDIO_MEDIA_VOLUME`, y
-`settings put system volume_music_speaker` cambia el ajuste pero no el audio.
-
-Por eso la app calcula la diferencia y manda las pulsaciones necesarias en un
-solo comando, que `input` acepta con varias teclas:
-
-```
-input keyevent KEYCODE_VOLUME_UP KEYCODE_VOLUME_UP …
-```
-
-Después vuelve a leer el nivel para corregir cualquier desvío (la TV puede
-recortar en los extremos). Mientras llega esa confirmación, el deslizador
-conserva el nivel pedido en vez de retroceder; si la TV no responde en unos
-segundos, vuelve al nivel real. Los botones **Vol +**, **Vol −** y **Silencio**
-siguen funcionando y refrescan el deslizador.
-
-### Texto
+La pestaña **Escribir** envía texto al campo que tenga el foco en la TV. El
+teclado del móvil se mantiene abierto para poder enviar varias veces seguidas;
+el botón **Enviar** (o la tecla Enviar del teclado) manda el texto y vacía el
+campo, y **Limpiar** lo borra sin enviarlo.
 
 `input text` no acepta espacios literales: se envían como `%s`, y los
 caracteres con significado para el shell (`; & | < > $ \` * ? # ~ ^ { } ( )`)
 se escapan. El campo se vacía al terminar.
-
-### Touchpad (pestaña Puntero)
-
-El pad ocupa el resto de la pantalla y se divide igual que la TV. El tamaño se
-lee al conectar con `wm size` (la TV devuelve `Physical size: 3840x2160` y
-`Override size: 1920x1080`; `input` usa el override) y se puede refrescar con el
-botón de la esquina. Los dos modos se cambian con los chips **Toque** y
-**Flechas**:
-
-| Modo | Gesto | Comando ADB |
-|---|---|---|
-| Toque | tocar | `input tap <x> <y>` |
-| Toque | deslizar | `input swipe <x1> <y1> <x2> <y2> 250` |
-| Toque | mantener | `input swipe <x> <y> <x> <y> 900` |
-| Flechas | tocar | `KEYCODE_DPAD_CENTER` |
-| Flechas | deslizar | `KEYCODE_DPAD_*` repetido (1–6 veces según la distancia) |
-| Flechas | mantener | `KEYCODE_BACK` |
-
-En **Toque** el dedo apunta directamente: si tocas el centro del pad, se pulsa
-el centro de la TV. Sirve en apps que aceptan toque (explorador de archivos,
-navegadores…). En **Flechas** el pad se comporta como un mando: funciona en el
-launcher, SmartTube, Netflix y cualquier app de TV. El último gesto se muestra
-en una etiqueta sobre el pad para saber qué se ha enviado.
-
-**No hay cursor visible** y no es un fallo: ADB no puede mover el puntero del
-sistema. Android solo dibuja el cursor con un ratón físico, y los eventos
-inyectados con `input mouse …` no pasan por el `CursorInputMapper`. Además, cada
-gesto es un comando ADB (~0,2–0,5 s), así que un arrastre continuo con cursor
-en vivo no sería fluido. Por eso el modo Toque usa la posición absoluta. El
-navegador TCL responde de forma irregular a los toques sintéticos; para él (y
-para el launcher) es más fiable el modo **Flechas**.
 
 ### Conexión con el móvil bloqueado
 
@@ -349,8 +297,9 @@ Para música local, la primera opción es la que ya está implementada:
 1. Añade la canción con «Añadir archivos» (MP3, M4A, FLAC…).
 2. Elige **VLC** como reproductor.
 3. Pulsa la canción: el móvil la sirve por Wi-Fi y VLC la reproduce en la TV.
-4. Controla la reproducción con ⏯ ⏮ ⏭ de la pestaña **Mando**
-   (`KEYCODE_MEDIA_*`), sin usar YouTube.
+4. Controla la reproducción desde la propia TV o con la cruceta del **Mando**;
+   el botón de play de cada archivo lo relanza y **Detener emisión** corta el
+   servidor HTTP.
 
 ---
 
@@ -418,7 +367,7 @@ La app se registra como destino de **`ACTION_SEND`** y
 
 ---
 
-## 8. Sonido, macros, capturas y diagnóstico
+## 8. Sonido, capturas y diagnóstico
 
 ### Perfiles de sonido
 
@@ -434,29 +383,6 @@ aplican por ADB con `settings put global`:
 El perfil aplicado se guarda en `SharedPreferences`. En las pruebas con el
 altavoz interno, **Estable** eliminó la distorsión que aparecía a volumen 30 con
 el ecualizador de fábrica; no puede corregir la limitación física del altavoz.
-
-### Macros
-
-Una macro es una secuencia de comandos ADB con nombre. Se ejecuta desde la
-pestaña **Mando** y se edita en **Ajustes → Macros** (una línea = un comando;
-las líneas vacías y las que empiezan por `#` se ignoran).
-
-Ejemplos incluidos:
-
-```text
-input keyevent KEYCODE_HOME
-monkey -p org.smarttube.stable -c android.intent.category.LEANBACK_LAUNCHER 1
-```
-
-También sirven para combinar sonido y apps:
-
-```text
-settings put global sound_effect Off
-settings put global sound_dts_limiter 1
-input keyevent KEYCODE_HOME
-```
-
-Las macros se guardan en `SharedPreferences` y se pueden borrar o restaurar.
 
 ### Capturas
 
@@ -487,11 +413,9 @@ crea un `.txt` con el histórico. Antes de registrar, `LogRedactor` sustituye:
 | Los comandos no hacen nada | El diálogo sigue abierto o la TV perdió la red | Pulsar Conectar de nuevo; comprobar Wi-Fi de la TV |
 | La TV cambió de IP | DHCP | Escribir la nueva IP o reservarla en el router |
 | `screencap` falla | Texto del wrapper MStar antes del PNG | La app recorta desde la firma `\x89PNG`; si aun así falla, reintentar |
-| El touchpad no reacciona | La app de la TV ignora los toques sintéticos (launcher, SmartTube, navegador TCL) | Cambiar a **Flechas** en la pestaña **Puntero**; el modo Toque solo sirve en apps táctiles |
-| El touchpad está bloqueado y pone «No sé el tamaño» | No se ha leído `wm size` | Pulsar el botón de refrescar o **Leer pantalla**; comprobar que la TV responde a `wm size` |
-| El toque cae desviado | La TV cambió de resolución o de zoom | Refrescar el tamaño de pantalla y volver a probar |
+| El touchpad no reacciona | La app de la TV ignora los toques sintéticos (launcher, SmartTube, navegador TCL) | Usar la cruceta del **Mando**; el touchpad se eliminó en la 1.0 beta |
 | Al bloquear el móvil se pierde la conexión | Android suspende la app o duerme la radio Wi-Fi | Activar «Mantener la conexión al bloquear» y «Permitir conexión en segundo plano»; la app reconecta sola (≤2 min en reposo, al instante con el siguiente comando) |
-| La TV pide autorización en cada conexión | La clave se guardó corrupta en `adb_keys` (versiones ≤2.5 enviaban DER, no base64) o no se marcó «Permitir siempre» | Actualizar a la 2.6, autorizar una vez con **«Permitir siempre»** y comparar la huella de Ajustes con la del diálogo; si sigue, **Ajustes de desarrollador → Revocar autorizaciones USB** y volver a autorizar portátil y móvil |
+| La TV pide autorización en cada conexión | La clave se guardó corrupta en `adb_keys` (versiones ≤2.5 enviaban DER, no base64) o no se marcó «Permitir siempre» | Actualizar a la 1.0 beta, autorizar una vez con **«Permitir siempre»** y comparar la huella de Ajustes con la del diálogo; si sigue, **Ajustes de desarrollador → Revocar autorizaciones USB** y volver a autorizar portátil y móvil |
 | Aparece una notificación «Caixun Remote» | Servicio en primer plano que mantiene la sesión | Es normal; desaparece al desconectar o al desactivar «Mantener la conexión al bloquear» |
 | «No pude encender la TV» | Falta la MAC o la TV no admite WoL | Leer la MAC; activar WoL en la TV; probar el modo **Power** |
 | La TV no abre el archivo | No hay reproductor compatible o el intent falla | Elegir VLC en el desplegable o instalar VLC en la TV |
@@ -500,10 +424,8 @@ crea un `.txt` con el histórico. Antes de registrar, `LogRedactor` sustituye:
 | El puerto 8080 está ocupado | Otra app lo usa | Cambiar el puerto en Ajustes o poner `0` (automático) |
 | **Buscar TV** no encuentra nada | La TV está apagada del todo, en otra red o el router aísla a los clientes | Comprobar que el móvil y la TV están en la misma Wi-Fi; encender la TV; desactivar el aislamiento de clientes/AP en el router; escribir la IP a mano |
 | La búsqueda tarda o encuentra varias IP | La subred /24 incluye otros equipos con el puerto 5555 abierto | Probar cada resultado; el puerto se puede cambiar en **Ajustes → Conexión** |
-| El perfil de sonido no cambia nada | El firmware de la TV ignora esos ajustes globales o los reaplica al cambiar de entrada | Comprobar el sonido en los ajustes de la TV; probar **Original** para volver a fábrica; usar una macro con los `settings put` que sí acepte el firmware |
-| El perfil de sonido se pierde tras reiniciar la TV | Algunos firmwares no persisten `settings put global` | Volver a aplicar el perfil al arrancar o crear una macro y ejecutarla |
-| El deslizador de volumen no se mueve | Sin conexión, o la TV no informa del nivel | Conectar la TV; pulsar **Leer volumen de la TV**; comprobar `cmd media_session volume --stream 3 --get` por ADB |
-| El deslizador tarda al cambiar de nivel | Se envían tantas pulsaciones como pasos (la TV no deja fijarlo de golpe) | Soltar el deslizador cerca del nivel actual o usar **Vol +** / **Vol −** |
+| El perfil de sonido no cambia nada | El firmware de la TV ignora esos ajustes globales o los reaplica al cambiar de entrada | Comprobar el sonido en los ajustes de la TV o probar **Original** para volver a fábrica |
+| El perfil de sonido se pierde tras reiniciar la TV | Algunos firmwares no persisten `settings put global` | Volver a aplicar el perfil tras reiniciar |
 | El enlace compartido no abre SmartTube | SmartTube no está instalado o el texto no contenía una URL de YouTube | Instalar SmartTube en la TV; compartir el enlace (no solo el título) |
 | No se puede guardar o compartir la captura | El selector del sistema no devolvió un destino o falta la app de destino | Repetir la captura; para compartir, comprobar que hay al menos una app que reciba `image/png` |
 
@@ -554,10 +476,8 @@ tv_remote_adb/
 │       │   ├── kotlin/com/joluvc01/tvremote/
 │       │   │   ├── adb/
 │       │   │   │   ├── AdbClient.kt        # protocolo ADB (handshake, auth, streams)
-│       │   │   │   ├── TvConnection.kt     # comandos, reintentos, volumen, pantalla y reproductores
+│       │   │   │   ├── TvConnection.kt     # comandos, reintentos, MAC y reproductores
 │       │   │   │   ├── TvDiscovery.kt      # barrido de la subred /24 buscando el puerto ADB
-│       │   │   │   ├── TvVolume.kt         # nivel de volumen y parser de media_session
-│       │   │   │   ├── TvScreen.kt         # tamaño lógico de pantalla y parser de wm size
 │       │   │   │   ├── SoundProfile.kt     # perfiles Estable/Cine/Original
 │       │   │   │   ├── TvPower.kt          # encender/apagar (WoL + keyevents)
 │       │   │   │   ├── RemoteSessionService.kt # FGS que mantiene y recupera la sesión
@@ -569,18 +489,17 @@ tv_remote_adb/
 │       │   │   │   ├── MediaItemCodec.kt    # JSON tolerante a entradas corruptas
 │       │   │   │   ├── PlaybackManager.kt   # publica + am start + fallback de reproductor
 │       │   │   │   └── MediaStreamService.kt# foreground service
-│       │   │   ├── ui/                      # Compose: AppRoot, Mando, Puntero, Multimedia, Ajustes
+│       │   │   ├── ui/                      # Compose: AppRoot, Mando, Escribir, Multimedia, Ajustes
 │       │   │   ├── util/                    # IP local, MIME, shell, YouTube, ShareText, LogRedactor
 │       │   │   ├── MainActivity.kt          # UI y recepción de SEND/SEND_MULTIPLE/VIEW
 │       │   │   ├── MainViewModel.kt
-│       │   │   ├── MacroStore.kt            # macros editables + codec JSON
 │       │   │   ├── SettingsStore.kt
 │       │   │   └── TvRemoteApp.kt
 │       │   └── res/                        # tema, icono, reglas de backup y file_paths
-│       └── test/kotlin/…                   # 89 tests JVM
+│       └── test/kotlin/…                   # 68 tests JVM
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 ├── gradle/wrapper/                    # Gradle 8.9
-├── dist/caixun-remote-2.6.apk         # APK listo para instalar
+├── dist/caixun-remote-1.0-beta.apk    # APK listo para instalar
 ├── docs/PROTOCOLO-ADB.md              # detalle del protocolo, AUTH y streaming
 ├── test/                              # herramientas de diagnóstico usadas
 └── README.md
@@ -594,8 +513,7 @@ tv_remote_adb/
 - **`TvConnection.kt`**: un mutex serializa todo. Si el socket se ha caído antes
   de ejecutar, reconecta y reintenta una vez; un timeout no se repite. `fire()`
   no reconecta (repetición al mantener). Hace un `echo` de salud cada 15 s, lee
-  la MAC, detecta reproductores, lee/ajusta el volumen y lee el tamaño de
-  pantalla para el touchpad.
+  la MAC y detecta reproductores.
 - **`RemoteSessionService.kt`**: servicio en primer plano que mantiene el
   proceso y la radio Wi-Fi despiertos, copia el estado a la notificación y
   reintenta la conexión con espera creciente (5 s → 60 s). Se para al
@@ -612,13 +530,11 @@ tv_remote_adb/
   «Automático» y vuelve a dejar esa preferencia.
 - **`YouTubeLink.kt` / `ShareText.kt`**: extraen y normalizan enlaces de
   `ACTION_SEND`, `ACTION_SEND_MULTIPLE` y `ACTION_VIEW`.
-- **`MacroStore.kt`**: macros de comandos ADB en `SharedPreferences` con
-  codificación JSON tolerante a errores.
 - **`MainViewModel.kt`**: todas las acciones y el estado observable de la UI.
 
 ### Tests
 
-`app/src/test/kotlin/…` ejecuta 89 tests JVM sin Android ni TV:
+`app/src/test/kotlin/…` ejecuta 68 tests JVM sin Android ni TV:
 
 - `AdbProtocolTest`: handshake contra un adbd simulado con `AUTH` desplazado +1
   (esta TV), estándar (AOSP), CRC a 0 (adbd moderno) y rechazo de cabeceras con
@@ -642,8 +558,6 @@ tv_remote_adb/
   de sonido.
 - `MediaRepositoryTest`: plan de borrado, liberación de la URI, JSON tolerante a
   entradas corruptas y conservación de campos.
-- `MacroCodecTest`: ida y vuelta de macros, entradas corruptas y editor de
-  comandos.
 - `SoundProfileTest`: valores de los tres perfiles y saneamiento del perfil.
 - `TvDiscoveryTest`: generación de la subred /24 y rechazo de IP inválidas.
 - `LogRedactorTest`: ocultación de texto, tokens y límite de longitud.
@@ -651,12 +565,6 @@ tv_remote_adb/
   errores de protocolo sin reintento.
 - `ProtocolUtilsTest`: magic packet, escapado de `input text`, comillas, MIME y
   tamaños.
-- `VolumeReaderTest`: nivel y rango de `cmd media_session volume --get`, recorte
-  y valores inválidos.
-- `ScreenSizeReaderTest`: preferencia del tamaño *override* sobre el físico y
-  rechazo de tamaños inválidos.
-- `PointerMathTest`: mapeo pad→pantalla, recorte de bordes y conversión de
-  arrastres a teclas de foco con su número de repeticiones.
 
 ---
 
@@ -706,14 +614,8 @@ multimedia) está en [`docs/PROTOCOLO-ADB.md`](docs/PROTOCOLO-ADB.md).
 
 ## 14. Cambios habituales
 
-- **Cambiar cómo se lee el volumen**: en `adb/TvVolume.kt` (formato de
-  `cmd media_session volume --get`).
-- **Cambiar el mapeo del touchpad**: en `ui/PointerMath.kt` (proporción
-  pad→pantalla y píxeles por paso de foco).
-- **Cambiar el modo por defecto del touchpad**: en `ui/AppRoot.kt`
-  (`pointerMode` empieza en `POINTER_MODE_TOUCH`).
+- **Cambiar el tema de la pestaña Escribir**: en `ui/TextScreen.kt`.
 - **Añadir o cambiar un perfil de sonido**: en `adb/SoundProfile.kt`.
-- **Cambiar las macros de ejemplo**: en `MacroStore.DEFAULTS`.
 - **Cambiar la IP o el puerto por defecto**: en `SettingsStore.kt`
   (`AppSettings`).
 - **Ajustar la velocidad de repetición**: los `450` y `280` (ms) de `HoldKey`

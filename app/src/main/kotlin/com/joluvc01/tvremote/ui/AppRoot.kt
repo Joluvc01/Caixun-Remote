@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,11 +39,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.joluvc01.tvremote.MainViewModel
-import com.joluvc01.tvremote.R
 import com.joluvc01.tvremote.adb.ConnState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,9 +51,6 @@ fun AppRoot(vm: MainViewModel) {
     val conn by vm.connState.collectAsStateWithLifecycle()
     val items by vm.mediaItems.collectAsStateWithLifecycle()
     val players by vm.players.collectAsStateWithLifecycle()
-    val volume by vm.volume.collectAsStateWithLifecycle()
-    val screen by vm.screen.collectAsStateWithLifecycle()
-    val macros by vm.macros.collectAsStateWithLifecycle()
     val discovered by vm.discovered.collectAsStateWithLifecycle()
     val playback by vm.playback.collectAsStateWithLifecycle()
     val log by vm.log.collectAsStateWithLifecycle()
@@ -63,7 +59,6 @@ fun AppRoot(vm: MainViewModel) {
     val busy by vm.busy.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var pointerMode by rememberSaveable { mutableIntStateOf(POINTER_MODE_TOUCH) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(vm) {
@@ -117,13 +112,8 @@ fun AppRoot(vm: MainViewModel) {
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_touchpad),
-                            contentDescription = null,
-                        )
-                    },
-                    label = { Text("Puntero") },
+                    icon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) },
+                    label = { Text("Escribir") },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
@@ -148,33 +138,13 @@ fun AppRoot(vm: MainViewModel) {
         ) {
             when (tab) {
                 0 -> RemoteScreen(
-                    settings = settings,
-                    conn = conn,
-                    volume = volume,
-                    macros = macros,
-                    onSaveConnection = vm::saveConnection,
                     onKey = vm::sendKey,
                     onHold = vm::holdKey,
-                    onVolume = vm::setVolume,
-                    onRefreshVolume = vm::refreshVolume,
-                    onText = vm::sendText,
                     onPowerOn = vm::powerOn,
                     onPowerOff = vm::powerOff,
                     onScreenshot = vm::screenshot,
-                    onRunMacro = vm::runMacro,
                 )
-                1 -> PointerScreen(
-                    conn = conn,
-                    screen = screen,
-                    mode = pointerMode,
-                    onModeChange = { pointerMode = it },
-                    onTap = vm::pointerTap,
-                    onSwipe = vm::pointerSwipe,
-                    onLongPress = vm::pointerLongPress,
-                    onDpad = vm::pointerDpad,
-                    onBack = { vm.sendKey("KEYCODE_BACK") },
-                    onRefreshScreen = vm::refreshScreenSize,
-                )
+                1 -> TextScreen(onText = vm::sendText)
                 2 -> MediaScreen(
                     mediaItems = items,
                     players = players,
@@ -193,7 +163,6 @@ fun AppRoot(vm: MainViewModel) {
                     fingerprint = fingerprint,
                     log = log,
                     players = players,
-                    macros = macros,
                     discovered = discovered,
                     busy = busy,
                     onSaveConnection = vm::saveConnection,
@@ -213,9 +182,6 @@ fun AppRoot(vm: MainViewModel) {
                     onSelectPlayer = vm::setPlayer,
                     onDetectPlayers = vm::detectPlayers,
                     onApplySoundProfile = vm::applySoundProfile,
-                    onSaveMacro = vm::saveMacro,
-                    onDeleteMacro = vm::deleteMacro,
-                    onRestoreMacros = vm::restoreMacros,
                     onResetKey = vm::resetKey,
                     onTest = vm::testCommand,
                     onClearLog = vm::clearLog,

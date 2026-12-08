@@ -11,8 +11,8 @@ android {
         applicationId = "com.joluvc01.tvremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "2.6"
+        versionCode = 13
+        versionName = "1.0-beta"
     }
 
     buildTypes {

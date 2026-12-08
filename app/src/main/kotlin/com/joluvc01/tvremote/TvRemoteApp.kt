@@ -17,7 +17,6 @@ class AppContainer(context: Context) {
     val media = MediaRepository(appContext)
     val playback = PlaybackManager(appContext, settings, connection)
     val power = TvPower(connection, settings)
-    val macros = MacroStore(appContext)
 }
 
 class TvRemoteApp : Application() {

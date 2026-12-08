@@ -4,9 +4,7 @@
 
     <!-- Socket TCP al adbd de la TV y servidor HTTP local para multimedia. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <!-- Servicio en primer plano que mantiene el streaming al apagar la pantalla. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

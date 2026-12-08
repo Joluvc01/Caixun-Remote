@@ -71,5 +71,4 @@ object Net {
     }
 
     fun isVideo(mime: String): Boolean = mime.startsWith("video/")
-    fun isAudio(mime: String): Boolean = mime.startsWith("audio/")
 }

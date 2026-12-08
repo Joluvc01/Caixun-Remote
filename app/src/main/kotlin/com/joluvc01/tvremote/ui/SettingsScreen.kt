@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.joluvc01.tvremote.AppSettings
 import com.joluvc01.tvremote.BuildConfig
-import com.joluvc01.tvremote.Macro
 import com.joluvc01.tvremote.adb.ConnState
 import com.joluvc01.tvremote.adb.SoundProfile
 import com.joluvc01.tvremote.adb.TvPlayer
@@ -60,7 +59,6 @@ fun SettingsScreen(
     fingerprint: String,
     log: List<String>,
     players: List<TvPlayer>,
-    macros: List<Macro>,
     discovered: List<String>,
     busy: Boolean,
     onSaveConnection: (String, Int) -> Unit,
@@ -80,9 +78,6 @@ fun SettingsScreen(
     onSelectPlayer: (String) -> Unit,
     onDetectPlayers: () -> Unit,
     onApplySoundProfile: (String) -> Unit,
-    onSaveMacro: (String?, String, String) -> Unit,
-    onDeleteMacro: (String) -> Unit,
-    onRestoreMacros: () -> Unit,
     onResetKey: () -> Unit,
     onTest: () -> Unit,
     onClearLog: () -> Unit,
@@ -93,18 +88,6 @@ fun SettingsScreen(
     var mac by remember(settings.mac) { mutableStateOf(settings.mac) }
     var streamPortText by remember(settings.streamPort) { mutableStateOf(settings.streamPort.toString()) }
     var showReset by remember { mutableStateOf(false) }
-
-    var editingMacroId by remember { mutableStateOf<String?>(null) }
-    var macroName by remember { mutableStateOf("") }
-    var macroCommands by remember { mutableStateOf("") }
-    var showMacroEditor by remember { mutableStateOf(false) }
-
-    fun openMacroEditor(macro: Macro?) {
-        editingMacroId = macro?.id
-        macroName = macro?.name.orEmpty()
-        macroCommands = macro?.commands?.joinToString("\n").orEmpty()
-        showMacroEditor = true
-    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain"),
@@ -313,49 +296,6 @@ fun SettingsScreen(
             )
         }
 
-        Section("Macros") {
-            Text(
-                "Cada línea es un comando ADB que se ejecuta en orden. " +
-                    "Puedes combinarlos con los perfiles de sonido.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (macros.isEmpty()) {
-                Text(
-                    "No hay macros. Crea una o restaura los ejemplos.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            macros.forEach { macro ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(macro.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "${macro.commands.size} comando(s)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    TextButton(onClick = { openMacroEditor(macro) }) { Text("Editar") }
-                    TextButton(
-                        onClick = { onDeleteMacro(macro.id) },
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) { Text("Borrar") }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { openMacroEditor(null) }) { Text("Añadir macro") }
-                TextButton(onClick = onRestoreMacros) { Text("Restaurar ejemplos") }
-            }
-        }
-
         Section("Multimedia") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -462,51 +402,6 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showReset = false }) { Text("Cancelar") }
-            },
-        )
-    }
-
-    if (showMacroEditor) {
-        AlertDialog(
-            onDismissRequest = { showMacroEditor = false },
-            title = { Text(if (editingMacroId == null) "Nueva macro" else "Editar macro") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = macroName,
-                        onValueChange = { macroName = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Nombre") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = macroCommands,
-                        onValueChange = { macroCommands = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Comandos ADB, uno por línea") },
-                        minLines = 4,
-                        maxLines = 8,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                        ),
-                    )
-                    Text(
-                        "Ejemplo: input keyevent KEYCODE_HOME",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSaveMacro(editingMacroId, macroName, macroCommands)
-                        showMacroEditor = false
-                    },
-                ) { Text("Guardar") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMacroEditor = false }) { Text("Cancelar") }
             },
         )
     }

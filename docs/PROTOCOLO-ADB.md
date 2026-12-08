@@ -237,15 +237,6 @@ de `shell:` no altera los bytes.
 | Atrás / Inicio / Apps | `KEYCODE_BACK` / `KEYCODE_HOME` / `KEYCODE_APP_SWITCH` |
 | Entradas / TV | `KEYCODE_TV_INPUT` / `KEYCODE_TV` |
 | Volumen / Mute | `KEYCODE_VOLUME_UP` / `KEYCODE_VOLUME_DOWN` / `KEYCODE_VOLUME_MUTE` |
-| Leer volumen | `cmd media_session volume --stream 3 --get` → `volume is 18 in range [0..100]` |
-| Ajustar volumen | `input keyevent` repetido N veces (`cmd … --set` da `SecurityException`) |
-| Tamaño de pantalla | `wm size` → usa `Override size` si existe, si no `Physical size` |
-| Toque en pantalla | `input tap <x> <y>` |
-| Arrastre / scroll | `input swipe <x1> <y1> <x2> <y2> <ms>` |
-| Pulsación larga | `input swipe <x> <y> <x> <y> 900` |
-| Puntero (modo Toque) | los puntos del pad se escalan a `Override size`; el tap se lanza al soltar |
-| Puntero (modo Flechas) | cada 44 dp de arrastre → una tecla `KEYCODE_DPAD_*` (1–6) |
-| Reproducción | `KEYCODE_MEDIA_PREVIOUS`, `REWIND`, `PLAY_PAUSE`, `FAST_FORWARD`, `NEXT` |
 | Encender | `KEYCODE_WAKEUP` (o Wake-on-LAN si no hay conexión) |
 | Apagar | `KEYCODE_SLEEP` (por defecto) o `KEYCODE_POWER` |
 | Texto | `input text <texto escapado>` |
@@ -268,9 +259,8 @@ Notas:
   responde, la app ofrece `KEYCODE_POWER` como opción.
 - Un cursor real por ADB **no es posible**: los eventos inyectados con
   `input mouse …` llegan a la app pero no pasan por el `CursorInputMapper`, que
-  es quien mueve y dibuja el puntero del sistema. Por eso el touchpad envía
-  toques absolutos o teclas de foco; en el navegador TCL los toques sintéticos
-  responden de forma irregular.
+  es quien mueve y dibuja el puntero del sistema. Por eso la app usa la cruceta
+  y no un touchpad.
 
 ---
 
