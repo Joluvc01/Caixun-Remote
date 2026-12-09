@@ -166,6 +166,34 @@ class TvConnection(
             ?.lowercase()
     }
 
+    /** Tamaño lógico de la pantalla, que es el que usan los comandos `input`. */
+    suspend fun screenSize(): ScreenSize? {
+        val output = runCatching { executeText("wm size 2>/dev/null", 6_000) }.getOrDefault("")
+        return ScreenSizeReader.parse(output)
+    }
+
+    /** Pulsa en una coordenada de la pantalla de la TV. */
+    suspend fun tap(x: Int, y: Int) {
+        execute("input tap $x $y", 8_000)
+    }
+
+    /** Arrastra o desliza de un punto a otro. */
+    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 250) {
+        val duration = durationMs.coerceIn(50, 5_000)
+        execute("input swipe $x1 $y1 $x2 $y2 $duration", 10_000)
+    }
+
+    /** Mantiene pulsado un punto (pulsación larga). */
+    suspend fun longPress(x: Int, y: Int) {
+        execute("input swipe $x $y $x $y 900", 10_000)
+    }
+
+    /** Repite una tecla [times] veces en un solo comando. */
+    suspend fun sendKeys(code: String, times: Int) {
+        val count = times.coerceIn(1, 8)
+        execute("input keyevent " + List(count) { code }.joinToString(" "), 8_000)
+    }
+
     /** Apps de la TV que pueden abrir un vídeo/audio por intent. */
     suspend fun detectPlayers(): List<TvPlayer> {
         val installed = executeText("pm list packages", 12_000)

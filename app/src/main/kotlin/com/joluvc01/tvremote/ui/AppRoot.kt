@@ -39,9 +39,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.joluvc01.tvremote.MainViewModel
+import com.joluvc01.tvremote.R
 import com.joluvc01.tvremote.adb.ConnState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,6 +53,7 @@ fun AppRoot(vm: MainViewModel) {
     val conn by vm.connState.collectAsStateWithLifecycle()
     val items by vm.mediaItems.collectAsStateWithLifecycle()
     val players by vm.players.collectAsStateWithLifecycle()
+    val screen by vm.screen.collectAsStateWithLifecycle()
     val discovered by vm.discovered.collectAsStateWithLifecycle()
     val playback by vm.playback.collectAsStateWithLifecycle()
     val log by vm.log.collectAsStateWithLifecycle()
@@ -59,6 +62,7 @@ fun AppRoot(vm: MainViewModel) {
     val busy by vm.busy.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var pointerMode by rememberSaveable { mutableIntStateOf(POINTER_MODE_TOUCH) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(vm) {
@@ -112,18 +116,29 @@ fun AppRoot(vm: MainViewModel) {
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) },
-                    label = { Text("Escribir") },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_touchpad),
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Puntero") },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    icon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
-                    label = { Text("Multimedia") },
+                    icon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null) },
+                    label = { Text("Escribir") },
                 )
                 NavigationBarItem(
                     selected = tab == 3,
                     onClick = { tab = 3 },
+                    icon = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
+                    label = { Text("Multimedia") },
+                )
+                NavigationBarItem(
+                    selected = tab == 4,
+                    onClick = { tab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                     label = { Text("Ajustes") },
                 )
@@ -144,8 +159,20 @@ fun AppRoot(vm: MainViewModel) {
                     onPowerOff = vm::powerOff,
                     onScreenshot = vm::screenshot,
                 )
-                1 -> TextScreen(onText = vm::sendText)
-                2 -> MediaScreen(
+                1 -> PointerScreen(
+                    conn = conn,
+                    screen = screen,
+                    mode = pointerMode,
+                    onModeChange = { pointerMode = it },
+                    onTap = vm::pointerTap,
+                    onSwipe = vm::pointerSwipe,
+                    onLongPress = vm::pointerLongPress,
+                    onDpad = vm::pointerDpad,
+                    onBack = { vm.sendKey("KEYCODE_BACK") },
+                    onRefreshScreen = vm::refreshScreenSize,
+                )
+                2 -> TextScreen(onText = vm::sendText)
+                3 -> MediaScreen(
                     mediaItems = items,
                     players = players,
                     playback = playback,
